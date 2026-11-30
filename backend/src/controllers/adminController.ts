@@ -190,8 +190,9 @@ export async function getEmployees(req: Request, res: Response) {
         clockInAt: att?.clockInAt || null,
         clockOutAt: (emp.status === 'ONLINE' || emp.status === 'PAUSED' || emp.status === 'IDLE') ? null : (att?.clockOutAt || null),
         totalActiveSeconds: activeSec,
-        totalIdleSeconds: combinedBreakIdle,
+        totalIdleSeconds: idleSec,
         manualPauseSeconds: pauseSec,
+        combinedBreakSeconds: combinedBreakIdle,
         totalWorkSeconds: totalWorkSec,
         activeHoursToday: parseFloat((activeSec / 3600).toFixed(2)),
         idleHoursToday: parseFloat((combinedBreakIdle / 3600).toFixed(2)),
@@ -903,6 +904,7 @@ export async function getActivityTimeline(req: Request, res: Response) {
         totalActiveSeconds: sanitizedAtt.totalActiveSeconds,
         totalIdleSeconds: sanitizedAtt.totalIdleSeconds,
         manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
+        combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
         totalWorkSeconds: sanitizedAtt.totalWorkSeconds
       } : {
         clockInAt: null,
@@ -910,6 +912,7 @@ export async function getActivityTimeline(req: Request, res: Response) {
         totalActiveSeconds: 0,
         totalIdleSeconds: 0,
         manualPauseSeconds: 0,
+        combinedBreakSeconds: 0,
         totalWorkSeconds: 0
       },
       activityBlocks: logs,

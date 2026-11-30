@@ -87,7 +87,7 @@ export class SyncService {
     pauseReason?: string,
     pauseComment?: string,
     taskName?: string
-  ): Promise<{ success: boolean; totalActiveSeconds?: number; totalIdleSeconds?: number }> {
+  ): Promise<{ success: boolean; totalActiveSeconds?: number; totalIdleSeconds?: number; combinedBreakSeconds?: number }> {
     if (!this.token || (activities.length === 0 && !isPaused && !currentStatus)) return { success: false };
 
     try {
@@ -105,7 +105,7 @@ export class SyncService {
         },
         {
           headers: { Authorization: `Bearer ${this.token}` },
-          timeout: 10000
+          timeout: 30000
         }
       );
 
@@ -113,7 +113,8 @@ export class SyncService {
       return {
         success: true,
         totalActiveSeconds: response.data.totalActiveSeconds || 0,
-        totalIdleSeconds: response.data.totalIdleSeconds || 0
+        totalIdleSeconds: response.data.totalIdleSeconds || 0,
+        combinedBreakSeconds: response.data.combinedBreakSeconds
       };
     } catch (error) {
       console.warn('Network offline, enqueuing activities locally:', (error as any).message);
@@ -170,7 +171,7 @@ export class SyncService {
         const res = await axios.post(
           `${this.serverUrl}/api/activity/upload`,
           { activities: batch, isCatchUp: true },
-          { headers: { Authorization: `Bearer ${this.token}` }, timeout: 15000 }
+          { headers: { Authorization: `Bearer ${this.token}` }, timeout: 30000 }
         );
 
         const ids = pendingActivities.map((p) => p.id);
@@ -178,7 +179,11 @@ export class SyncService {
 
         if (res.data) {
           if (typeof res.data.totalActiveSeconds === 'number') latestActive = res.data.totalActiveSeconds;
-          if (typeof res.data.totalIdleSeconds === 'number') latestIdle = res.data.totalIdleSeconds;
+          if (typeof res.data.combinedBreakSeconds === 'number') {
+            latestIdle = res.data.combinedBreakSeconds;
+          } else if (typeof res.data.totalIdleSeconds === 'number') {
+            latestIdle = res.data.totalIdleSeconds;
+          }
         }
       } catch (err) {
         break;
@@ -248,12 +253,15 @@ export class SyncService {
     if (!this.token) return null;
     try {
       const res = await axios.get(`${this.serverUrl}/api/employee/timesheet`, {
-        headers: { Authorization: `Bearer ${this.token}` }
+        headers: { Authorization: `Bearer ${this.token}` },
+        timeout: 30000
       });
       if (res.data && res.data.timesheet) {
         return {
           totalActiveSeconds: res.data.timesheet.totalActiveSeconds || Math.round((res.data.timesheet.activeHours || 0) * 3600),
-          totalIdleSeconds: res.data.timesheet.totalIdleSeconds || Math.round((res.data.timesheet.idleHours || 0) * 3600)
+          totalIdleSeconds: res.data.timesheet.combinedBreakSeconds !== undefined
+            ? res.data.timesheet.combinedBreakSeconds
+            : (res.data.timesheet.totalIdleSeconds || Math.round((res.data.timesheet.idleHours || 0) * 3600))
         };
       }
     } catch (e) {}

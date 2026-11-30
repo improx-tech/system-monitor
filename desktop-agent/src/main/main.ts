@@ -38,7 +38,7 @@ class AgentApplication {
 
   private screenshotIntervalMinutes = 10;
   private idleThresholdMinutes = 2; // 2 minutes (120s) idle threshold
-  private sampleDurationSeconds = 20; // 20 seconds sample duration (3 logs per min)
+  private sampleDurationSeconds = 30; // 30 seconds sample duration (2 logs per min - optimized for 500+ employees)
   private lastSample: TrackerSample | null = null;
   private lastScreenshotTime = 0;
   private sleepStartTime = 0;
@@ -700,7 +700,7 @@ class AgentApplication {
     this.lastTickTimestamp = now;
 
     // Detect if system slept or froze between ticks (>90s gap, e.g. laptop closed)
-    if (elapsedSinceLastTick > (this.sampleDurationSeconds * 1000 + 70000)) {
+    if (elapsedSinceLastTick > (this.sampleDurationSeconds * 1000 + 70000) && !this.isPaused) {
       const sleepGapSeconds = Math.round((elapsedSinceLastTick - this.sampleDurationSeconds * 1000) / 1000);
       if (sleepGapSeconds >= 60) {
         const gapStartTime = new Date(now - elapsedSinceLastTick);
@@ -751,7 +751,7 @@ class AgentApplication {
       durationSeconds: this.sampleDurationSeconds,
       mouseClicks: this.isPaused ? 0 : sample.clicks,
       keystrokes: this.isPaused ? 0 : sample.keys,
-      isIdle: true,
+      isIdle: effectiveIdle,
       recordedAt: new Date().toISOString()
     };
 
@@ -759,7 +759,7 @@ class AgentApplication {
     const keysPerMin = this.isPaused ? 0 : Math.round((sample.keys / this.sampleDurationSeconds) * 60);
     const currentStatus = this.isPaused ? 'PAUSED' : (effectiveIdle ? 'IDLE' : 'ONLINE');
 
-    console.log(`📡 [20s Telemetry] Task: ${logItem.taskName} | App: ${logItem.appName} | Clicks: ${logItem.mouseClicks} | Keys: ${logItem.keystrokes} | Status: ${currentStatus}`);
+    console.log(`📡 [30s Telemetry] Task: ${logItem.taskName} | App: ${logItem.appName} | Clicks: ${logItem.mouseClicks} | Keys: ${logItem.keystrokes} | Status: ${currentStatus}`);
 
     const res = await this.syncService.sendActivityBatch(
       [logItem],
@@ -774,7 +774,11 @@ class AgentApplication {
 
     if (res.success) {
       if (typeof res.totalActiveSeconds === 'number') this.totalActiveSeconds = res.totalActiveSeconds;
-      if (typeof res.totalIdleSeconds === 'number') this.totalIdleSeconds = res.totalIdleSeconds;
+      if (typeof res.combinedBreakSeconds === 'number') {
+        this.totalIdleSeconds = res.combinedBreakSeconds;
+      } else if (typeof res.totalIdleSeconds === 'number') {
+        this.totalIdleSeconds = res.totalIdleSeconds;
+      }
     }
 
     this.updateTrayMenu();

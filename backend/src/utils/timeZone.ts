@@ -72,6 +72,7 @@ export function formatToCompanyTime(d: Date): string {
  * tracked time CANNOT exceed the physical time elapsed since clock in.
  */
 export function sanitizeAttendanceTimes(att: {
+  date?: string;
   clockInAt: Date | string;
   clockOutAt?: Date | string | null;
   totalActiveSeconds?: number | null;
@@ -80,7 +81,19 @@ export function sanitizeAttendanceTimes(att: {
   totalWorkSeconds?: number | null;
 }, asOf: Date = new Date()) {
   const clockInMs = new Date(att.clockInAt).getTime();
-  const endMs = att.clockOutAt ? new Date(att.clockOutAt).getTime() : asOf.getTime();
+  let endMs = asOf.getTime();
+
+  if (att.clockOutAt) {
+    endMs = new Date(att.clockOutAt).getTime();
+  } else if (att.date) {
+    const bounds = getDayBounds(att.date);
+    // If shift belongs to a prior calendar date and clockOutAt was missing, clamp to that day's 23:59:59 IST
+    if (bounds.endOfDay.getTime() < endMs) {
+      endMs = bounds.endOfDay.getTime();
+    }
+  }
+
+  // Shift cannot start in the future relative to end time
   const maxAllowedSeconds = Math.max(0, Math.floor((endMs - clockInMs) / 1000));
 
   let active = Math.max(0, Math.round(att.totalActiveSeconds || 0));

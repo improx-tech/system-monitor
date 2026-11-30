@@ -347,10 +347,14 @@ export const Employees: React.FC = () => {
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Break / Idle</span>
                       <span className="text-sm font-black text-amber-700">
                         {formatHoursToTime(
-                          ((timelineData?.attendance?.totalIdleSeconds !== undefined && timelineData?.attendance?.totalIdleSeconds !== null)
+                          ((timelineData?.attendance?.combinedBreakSeconds !== undefined)
+                            ? timelineData.attendance.combinedBreakSeconds
+                            : (timelineData?.attendance?.totalIdleSeconds !== undefined && timelineData?.attendance?.totalIdleSeconds !== null)
                             ? ((timelineData.attendance.totalIdleSeconds || 0) + ((timelineData.attendance as any).manualPauseSeconds || 0))
+                            : ((selectedEmployee as any)?.combinedBreakSeconds !== undefined)
+                            ? (selectedEmployee as any).combinedBreakSeconds
                             : ((selectedEmployee as any).totalIdleSeconds !== undefined)
-                            ? (selectedEmployee as any).totalIdleSeconds
+                            ? ((selectedEmployee as any).totalIdleSeconds + ((selectedEmployee as any).manualPauseSeconds || 0))
                             : Math.round((selectedEmployee.idleHoursToday || 0) * 3600)) / 3600
                         )}
                       </span>
