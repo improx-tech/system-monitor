@@ -92,13 +92,30 @@ class SocketService {
     });
   }
 
+  private lastActivityMap: Map<string, { time: number; status: string; task: string }> = new Map();
+
   public broadcastLiveActivity(userId: string, activityData: any) {
     if (!this.io) return;
-    this.io.to('room:admin').emit('employee:activity', {
-      userId,
-      ...activityData,
-      timestamp: new Date().toISOString()
-    });
+    const now = Date.now();
+    const prev = this.lastActivityMap.get(userId);
+    const statusChanged = prev ? prev.status !== activityData.status : true;
+    const taskChanged = prev ? prev.task !== activityData.currentTask : true;
+    const timeElapsed = prev ? (now - prev.time) : Infinity;
+
+    // Throttle high-frequency telemetry: emit immediately if status/task changed, or every 10s max
+    if (!prev || statusChanged || taskChanged || timeElapsed >= 10000) {
+      this.lastActivityMap.set(userId, {
+        time: now,
+        status: activityData.status,
+        task: activityData.currentTask
+      });
+
+      this.io.to('room:admin').emit('employee:activity', {
+        userId,
+        ...activityData,
+        timestamp: new Date().toISOString()
+      });
+    }
   }
 
   public broadcastScreenshotNotification(userId: string, screenshotData: any) {

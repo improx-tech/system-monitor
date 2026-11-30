@@ -255,7 +255,10 @@ function renderDesktopTimeline(data, dateStr) {
   }
 
   const activeMins = Math.round((data.attendance?.totalActiveSeconds || 0) / 60);
-  const idleMins = Math.round((data.attendance?.totalIdleSeconds || 0) / 60);
+  const idleBreakSec = data.attendance?.combinedBreakSeconds !== undefined
+    ? data.attendance.combinedBreakSeconds
+    : ((data.attendance?.totalIdleSeconds || 0) + (data.attendance?.manualPauseSeconds || 0));
+  const idleMins = Math.round(idleBreakSec / 60);
   const totalMins = activeMins + idleMins;
   const activeHrs = (activeMins / 60).toFixed(1);
   const prodPct = totalMins > 0 ? Math.round((activeMins / totalMins) * 100) : 100;
@@ -841,7 +844,9 @@ async function loadDesktopLogs(dateStr) {
       : (attendance.clockInAt ? 'Currently Working' : '—');
 
     const activeSec = attendance.totalActiveSeconds || 0;
-    const idleSec = (attendance.totalIdleSeconds || 0) + (attendance.manualPauseSeconds || 0);
+    const idleSec = attendance.combinedBreakSeconds !== undefined
+      ? attendance.combinedBreakSeconds
+      : ((attendance.totalIdleSeconds || 0) + (attendance.manualPauseSeconds || 0));
     const totalSec = attendance.totalWorkSeconds || (activeSec + idleSec);
     const activeHrs = (activeSec / 3600).toFixed(1);
     const activeMins = Math.round(activeSec / 60);

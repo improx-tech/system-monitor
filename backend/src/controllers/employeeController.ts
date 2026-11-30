@@ -153,6 +153,7 @@ export async function getMyTimeline(req: AuthenticatedRequest, res: Response) {
         totalActiveSeconds: sanitizedAtt.totalActiveSeconds,
         totalIdleSeconds: sanitizedAtt.totalIdleSeconds,
         manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
+        combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
         totalWorkSeconds: sanitizedAtt.totalWorkSeconds
       } : {
         clockInAt: null,
@@ -160,6 +161,7 @@ export async function getMyTimeline(req: AuthenticatedRequest, res: Response) {
         totalActiveSeconds: 0,
         totalIdleSeconds: 0,
         manualPauseSeconds: 0,
+        combinedBreakSeconds: 0,
         totalWorkSeconds: 0
       },
       activityBlocks: logs,
@@ -209,8 +211,9 @@ export async function getMyTimesheet(req: AuthenticatedRequest, res: Response) {
         clockInAt: attendance.clockInAt,
         clockOutAt: attendance.clockOutAt,
         totalActiveSeconds: sanitized.totalActiveSeconds,
-        totalIdleSeconds: sanitized.combinedBreakSeconds,
+        totalIdleSeconds: sanitized.totalIdleSeconds,
         manualPauseSeconds: sanitized.manualPauseSeconds,
+        combinedBreakSeconds: sanitized.combinedBreakSeconds,
         totalWorkSeconds: sanitized.totalWorkSeconds,
         activeHours,
         idleHours,

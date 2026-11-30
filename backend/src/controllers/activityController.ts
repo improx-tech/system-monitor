@@ -75,12 +75,15 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         const latestAtt = await prisma.attendance.findUnique({
           where: { userId_date: { userId, date: todayStr } }
         });
-        const sanitized = latestAtt ? sanitizeAttendanceTimes(latestAtt, now) : { totalActiveSeconds: 0, combinedBreakSeconds: 0 };
+        const sanitized = latestAtt ? sanitizeAttendanceTimes(latestAtt, now) : { totalActiveSeconds: 0, totalIdleSeconds: 0, manualPauseSeconds: 0, combinedBreakSeconds: 0, totalWorkSeconds: 0 };
         return res.status(200).json({
           success: true,
           message: 'Status updated',
           totalActiveSeconds: sanitized.totalActiveSeconds,
-          totalIdleSeconds: sanitized.combinedBreakSeconds
+          totalIdleSeconds: sanitized.totalIdleSeconds,
+          manualPauseSeconds: sanitized.manualPauseSeconds,
+          combinedBreakSeconds: sanitized.combinedBreakSeconds,
+          totalWorkSeconds: sanitized.totalWorkSeconds
         });
       }
       return res.status(400).json({ success: false, message: 'Invalid or empty activity batch' });
@@ -89,10 +92,69 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
     const now = new Date();
     const todayCompany = getCompanyTodayString(now);
 
+    // Deduplicate incoming activity batch against existing logs in database
+    const timestamps = activities
+      .map(item => item.recordedAt ? new Date(item.recordedAt) : null)
+      .filter((d): d is Date => d !== null && !isNaN(d.getTime()));
+
+    let filteredActivities = activities;
+
+    if (timestamps.length > 0) {
+      const minTime = new Date(Math.min(...timestamps.map(d => d.getTime())));
+      const maxTime = new Date(Math.max(...timestamps.map(d => d.getTime())));
+
+      const existingLogs = await prisma.activityLog.findMany({
+        where: {
+          userId,
+          recordedAt: {
+            gte: minTime,
+            lte: maxTime
+          }
+        },
+        select: { recordedAt: true }
+      });
+
+      const existingSet = new Set(existingLogs.map(l => l.recordedAt.getTime()));
+      const seenInBatch = new Set<number>();
+
+      filteredActivities = activities.filter(item => {
+        if (!item.recordedAt) return true;
+        const timeMs = new Date(item.recordedAt).getTime();
+        if (isNaN(timeMs)) return true;
+        if (existingSet.has(timeMs) || seenInBatch.has(timeMs)) {
+          return false;
+        }
+        seenInBatch.add(timeMs);
+        return true;
+      });
+    }
+
+    // If all activities in this batch were already persisted (e.g. retried offline sync), do not re-add
+    if (filteredActivities.length === 0) {
+      const todayAtt = await prisma.attendance.findUnique({
+        where: { userId_date: { userId, date: todayCompany } }
+      });
+      const sanitizedAtt = todayAtt
+        ? sanitizeAttendanceTimes(todayAtt, now)
+        : { totalActiveSeconds: 0, totalIdleSeconds: 0, manualPauseSeconds: 0, combinedBreakSeconds: 0, totalWorkSeconds: 0 };
+
+      return res.status(200).json({
+        success: true,
+        message: 'All activities already processed (deduplicated)',
+        totalActiveSeconds: sanitizedAtt.totalActiveSeconds,
+        totalIdleSeconds: sanitizedAtt.totalIdleSeconds,
+        manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
+        combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
+        totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
+        latestVersion: '1.0.2',
+        updateUrl: '/updates/latest.yml'
+      });
+    }
+
     // Group duration seconds by actual calendar date in company timezone
     const dateGroups: Record<string, { active: number; idle: number; pause: number; minTime: Date }> = {};
 
-    const createRecords = activities.map((item) => {
+    const createRecords = filteredActivities.map((item) => {
       const hasInput = (item.mouseClicks && item.mouseClicks > 0) || (item.keystrokes && item.keystrokes > 0);
       const isLockScreen = item.processName?.toLowerCase() === 'lockapp.exe' ||
                            item.processName?.toLowerCase() === 'logonui.exe' ||
@@ -157,6 +219,8 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       data: createRecords
     });
 
+    let updatedTodaySanitized: any = null;
+
     // Update Attendance per date accurately and clamp against physical wall-clock elapsed time
     for (const [dateKey, stats] of Object.entries(dateGroups)) {
       let existingAtt = await prisma.attendance.findUnique({
@@ -165,12 +229,17 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
 
       if (!existingAtt) {
         const sanitized = sanitizeAttendanceTimes({
+          date: dateKey,
           clockInAt: stats.minTime,
           clockOutAt: isCatchUp ? now : null,
           totalActiveSeconds: stats.active,
           totalIdleSeconds: stats.idle,
           manualPauseSeconds: stats.pause
         }, now);
+
+        if (dateKey === todayCompany) {
+          updatedTodaySanitized = sanitized;
+        }
 
         await prisma.attendance.create({
           data: {
@@ -197,12 +266,17 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
 
         // If reopening shift, pass clockOutAt as null so physical time bounding calculations include current wall-clock
         const sanitized = sanitizeAttendanceTimes({
+          date: dateKey,
           clockInAt: existingAtt.clockInAt,
           clockOutAt: shouldReopenShift ? null : existingAtt.clockOutAt,
           totalActiveSeconds: rawActive,
           totalIdleSeconds: rawIdle,
           manualPauseSeconds: rawPause
         }, now);
+
+        if (dateKey === todayCompany) {
+          updatedTodaySanitized = sanitized;
+        }
 
         await prisma.attendance.update({
           where: { id: existingAtt.id },
@@ -276,20 +350,27 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       });
     }
 
-    // Fetch latest attendance for today's stats response to agent (fully clamped)
-    const todayAtt = await prisma.attendance.findUnique({
-      where: { userId_date: { userId, date: todayCompany } }
-    });
-
-    const sanitizedAtt = todayAtt
-      ? sanitizeAttendanceTimes(todayAtt, now)
-      : { totalActiveSeconds: 0, combinedBreakSeconds: 0 };
+    // Reuse already sanitized attendance from this batch or query if missing
+    let sanitizedAtt = updatedTodaySanitized;
+    if (!sanitizedAtt) {
+      const todayAtt = await prisma.attendance.findUnique({
+        where: { userId_date: { userId, date: todayCompany } }
+      });
+      sanitizedAtt = todayAtt
+        ? sanitizeAttendanceTimes(todayAtt, now)
+        : { totalActiveSeconds: 0, totalIdleSeconds: 0, manualPauseSeconds: 0, combinedBreakSeconds: 0, totalWorkSeconds: 0 };
+    }
 
     return res.status(200).json({
       success: true,
-      message: 'Processed ' + activities.length + ' activity entries',
+      message: 'Processed ' + filteredActivities.length + ' activity entries',
       totalActiveSeconds: sanitizedAtt.totalActiveSeconds,
-      totalIdleSeconds: sanitizedAtt.combinedBreakSeconds
+      totalIdleSeconds: sanitizedAtt.totalIdleSeconds,
+      manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
+      combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
+      totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
+      latestVersion: '1.0.2',
+      updateUrl: '/updates/latest.yml'
     });
   } catch (error: any) {
     console.error('Activity upload error:', error);
