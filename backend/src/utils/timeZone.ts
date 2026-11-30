@@ -103,7 +103,11 @@ export function sanitizeAttendanceTimes(att: {
   // 1. Active work cannot exceed total physical elapsed time
   active = Math.min(active, maxAllowedSeconds);
 
-  // 2. Maximum remaining time allowed for idle/break is elapsed minus active work
+  // 2. Physical Shift Conservation Invariant:
+  // Total Shift Elapsed Time = Active Software Time + Break / Away / Idle Time.
+  // Any physical time during an active or completed shift where the employee was not actively typing/clicking
+  // (e.g. laptop closed, screen locked, PC shut down, away at lunch, disconnected, or paused)
+  // is automatically and precisely accounted as Break / Away time.
   const maxRemainingForBreaks = Math.max(0, maxAllowedSeconds - active);
   const combinedBreaks = idle + pause;
 
@@ -115,6 +119,12 @@ export function sanitizeAttendanceTimes(att: {
       idle = 0;
       pause = 0;
     }
+  } else if (combinedBreaks < maxRemainingForBreaks) {
+    // Unrecorded offline / sleep / away gap:
+    // If employee closed laptop, shut down PC, or walked away without clicking pause,
+    // the unrecorded shift time is automatically credited to idle/break time so total shift time equals physical clock time.
+    const unrecordedGap = maxRemainingForBreaks - combinedBreaks;
+    idle += unrecordedGap;
   }
 
   const finalBreaks = idle + pause;
