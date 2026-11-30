@@ -261,7 +261,12 @@ class AgentApplication {
       if (this.mainWindow) {
         this.mainWindow.show();
         this.mainWindow.focus();
+        this.notifyUIState();
       }
+    });
+
+    this.mainWindow.webContents.on('did-finish-load', () => {
+      this.notifyUIState();
     });
 
     this.mainWindow.on('closed', () => {
