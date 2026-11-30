@@ -1338,19 +1338,19 @@ input:checked + .slider:before {
             <span class="nav-label">Live Tracker</span>
           </button>
           <button type="button" class="nav-tab" data-tab="tabTimeline">
-            <span class="nav-icon"></span>
+            <span class="nav-icon">⏱️</span>
             <span class="nav-label">24h Timeline</span>
           </button>
           <button type="button" class="nav-tab" data-tab="tabScreenshots">
-            <span class="nav-icon"></span>
+            <span class="nav-icon">📸</span>
             <span class="nav-label">My Screenshots</span>
           </button>
           <button type="button" class="nav-tab" data-tab="tabApps">
-            <span class="nav-icon"></span>
+            <span class="nav-icon">📊</span>
             <span class="nav-label">Apps & Web</span>
           </button>
           <button type="button" class="nav-tab" data-tab="tabLogs">
-            <span class="nav-icon"></span>
+            <span class="nav-icon">📑</span>
             <span class="nav-label">Timesheets & Logs</span>
           </button>
         </nav>
@@ -1358,11 +1358,11 @@ input:checked + .slider:before {
         <!-- SIDEBAR BOTTOM ACTIONS -->
         <div class="sidebar-bottom">
           <button type="button" id="btnOpenSettings" class="sidebar-btn-action">
-            <span class="action-icon">⚙</span>
+            <span class="action-icon">⚙️</span>
             <span>Settings</span>
           </button>
           <button type="button" id="btnClockOut" class="sidebar-btn-action danger">
-            <span class="action-icon"></span>
+            <span class="action-icon">🚪</span>
             <span>Clock Out for Today</span>
           </button>
         </div>
@@ -1378,7 +1378,7 @@ input:checked + .slider:before {
             <span class="view-date-sub" id="currentHeaderDate">Today's Session</span>
           </div>
 
-          <div class="greeting-clock-badge"><span></span> <span>Secure Work Mode</span></div>
+          <div class="greeting-clock-badge"><span>🛡️</span> <span>Secure Work Mode</span></div>
 
           <div class="header-stats-strip">
             <div class="stat-pill work">
@@ -1406,8 +1406,17 @@ input:checked + .slider:before {
               <p class="greeting-subtitle">Your activity and work time will be tracked when you click <strong>START WORK</strong>.</p>
             </div>
             <div class="greeting-right-badge">
-              <span class="kpi-pill"> Secure Work Mode</span>
+              <span class="kpi-pill">🛡️ Secure Work Mode</span>
             </div>
+          </div>
+
+          <!-- AWAY / RESUME NOTIFICATION TOAST -->
+          <div id="awayNoticeBanner" class="away-notice-banner hidden">
+            <div class="away-notice-left">
+              <span class="away-notice-icon">🕒</span>
+              <span id="awayNoticeText">Welcome back! Away time was automatically recorded to your break log.</span>
+            </div>
+            <button type="button" id="btnDismissAwayNotice" class="away-notice-close" title="Dismiss">✕</button>
           </div>
 
           <!-- KPI METRICS SUMMARY ROW -->
@@ -1439,7 +1448,7 @@ input:checked + .slider:before {
             <div class="tracker-card-header">
               <label class="section-label">What task are you working on right now?</label>
               <div class="active-app-chip">
-                <span class="app-chip-icon">¬ƒ</span>
+                <span class="app-chip-icon">💻</span>
                 <span id="liveActiveAppText">Desktop</span>
               </div>
             </div>
@@ -1457,6 +1466,16 @@ input:checked + .slider:before {
                 <span id="btnAddTaskIcon">➕</span>
                 <span id="btnAddTaskText">Add Task</span>
               </button>
+            </div>
+
+            <!-- Quick Task Suggestions -->
+            <div class="quick-tasks-strip">
+              <span class="quick-strip-label">Quick Suggestions:</span>
+              <button type="button" class="quick-task-btn" data-task="UMR Meta Title & Description">🏷️ UMR Title & Meta</button>
+              <button type="button" class="quick-task-btn" data-task="Backlink Submission & Research">🔗 Backlinks</button>
+              <button type="button" class="quick-task-btn" data-task="Store 2 Sync">🔄 Store Sync</button>
+              <button type="button" class="quick-task-btn" data-task="Client Follow-ups">📞 Follow-ups</button>
+              <button type="button" class="quick-task-btn" data-task="General Work">💼 General Work</button>
             </div>
 
             <!-- 3 Clear Activity Types -->
@@ -1487,12 +1506,21 @@ input:checked + .slider:before {
                   </div>
                 </button>
               </div>
+
+              <!-- Quick 1-Click Fast Break Options -->
+              <div class="quick-break-strip">
+                <span class="quick-strip-label">⚡ Fast Break:</span>
+                <button type="button" class="quick-break-btn" data-reason="Lunch Break">🍱 Lunch Break</button>
+                <button type="button" class="quick-break-btn" data-reason="Tea / Coffee Break">☕ Tea / Coffee</button>
+                <button type="button" class="quick-break-btn" data-reason="Offline Discussion">🤝 Discussion</button>
+                <button type="button" class="quick-break-btn" data-reason="Personal Break">🚶 Personal (15m)</button>
+              </div>
             </div>
 
             <!-- Big Stopwatch & Play Controls -->
-            <div class="stopwatch-controls-bar">
+            <div class="stopwatch-controls-bar" id="stopwatchBar">
               <div class="stopwatch-display-wrap">
-                <span class="stopwatch-label">CURRENT SESSION TIMER</span>
+                <span class="stopwatch-label" id="stopwatchLabel">CURRENT SESSION TIMER</span>
                 <div class="digital-stopwatch" id="todayTimer">0:00</div>
               </div>
 

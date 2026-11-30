@@ -1031,6 +1031,9 @@ function formatHoursMins(sec) {
   return m + 'm';
 }
 
+let breakInterval = null;
+let breakSeconds = 0;
+
 function startDigitalTimer() {
   if (timerInterval) clearInterval(timerInterval);
   timerInterval = setInterval(() => {
@@ -1046,6 +1049,25 @@ function stopDigitalTimer() {
   if (timerInterval) {
     clearInterval(timerInterval);
     timerInterval = null;
+  }
+}
+
+function startBreakTimer() {
+  if (breakInterval) clearInterval(breakInterval);
+  breakSeconds = 0;
+  if (todayTimer) todayTimer.textContent = '0:00';
+  breakInterval = setInterval(() => {
+    breakSeconds++;
+    if (todayTimer && isPaused) {
+      todayTimer.textContent = formatTimerDisplay(breakSeconds);
+    }
+  }, 1000);
+}
+
+function stopBreakTimer() {
+  if (breakInterval) {
+    clearInterval(breakInterval);
+    breakInterval = null;
   }
 }
 
@@ -1070,8 +1092,15 @@ function setRunningState(running, paused = false, pauseReason = '') {
   isRunning = running;
   isPaused = paused;
 
+  const stopwatchBar = document.getElementById('stopwatchBar');
+  const stopwatchLabel = document.getElementById('stopwatchLabel');
+
   if (running && !paused) {
-    if (btnPlay) btnPlay.classList.add('hidden');
+    stopBreakTimer();
+    if (btnPlay) {
+      btnPlay.classList.add('hidden');
+      btnPlay.classList.remove('resume-mode');
+    }
     if (btnStop) {
       btnStop.classList.remove('hidden');
       const stopLabel = btnStop.querySelector('.btn-label');
@@ -1080,6 +1109,9 @@ function setRunningState(running, paused = false, pauseReason = '') {
       if (stopIcon) stopIcon.textContent = '☕';
     }
 
+    if (stopwatchBar) stopwatchBar.classList.remove('break-mode');
+    if (stopwatchLabel) stopwatchLabel.textContent = 'CURRENT SESSION TIMER';
+
     if (liveStatusPill) {
       liveStatusPill.className = 'status-indicator-pill working';
       if (liveStatusText) liveStatusText.textContent = currentCategory === 'COMMUNICATION' ? 'IN MEETING / CALL' : 'WORKING';
@@ -1087,8 +1119,12 @@ function setRunningState(running, paused = false, pauseReason = '') {
     if (headerStatusDot) headerStatusDot.style.background = '#22c55e';
     startDigitalTimer();
   } else if (paused) {
+    stopDigitalTimer();
+    startBreakTimer();
+
     if (btnPlay) {
       btnPlay.classList.remove('hidden');
+      btnPlay.classList.add('resume-mode');
       const playLabel = btnPlay.querySelector('.btn-label');
       if (playLabel) playLabel.textContent = 'RESUME WORK';
       const playIcon = btnPlay.querySelector('.btn-icon');
@@ -1096,21 +1132,28 @@ function setRunningState(running, paused = false, pauseReason = '') {
     }
     if (btnStop) btnStop.classList.add('hidden');
 
+    if (stopwatchBar) stopwatchBar.classList.add('break-mode');
+    if (stopwatchLabel) stopwatchLabel.textContent = pauseReason ? (`BREAK: ${pauseReason.toUpperCase()}`) : 'BREAK SESSION TIMER';
+
     if (liveStatusPill) {
       liveStatusPill.className = 'status-indicator-pill paused';
       if (liveStatusText) liveStatusText.textContent = pauseReason ? ('ON BREAK: ' + pauseReason) : 'ON BREAK';
     }
     if (headerStatusDot) headerStatusDot.style.background = '#f59e0b';
-    stopDigitalTimer();
   } else {
+    stopBreakTimer();
     if (btnPlay) {
       btnPlay.classList.remove('hidden');
+      btnPlay.classList.remove('resume-mode');
       const playLabel = btnPlay.querySelector('.btn-label');
       if (playLabel) playLabel.textContent = 'START WORK';
       const playIcon = btnPlay.querySelector('.btn-icon');
       if (playIcon) playIcon.textContent = '▶️';
     }
     if (btnStop) btnStop.classList.add('hidden');
+
+    if (stopwatchBar) stopwatchBar.classList.remove('break-mode');
+    if (stopwatchLabel) stopwatchLabel.textContent = 'CURRENT SESSION TIMER';
 
     if (liveStatusPill) {
       liveStatusPill.className = 'status-indicator-pill standby';
@@ -1264,6 +1307,52 @@ if (btnConfirmPause) {
 
 if (btnClosePause) btnClosePause.addEventListener('click', () => pauseModal && pauseModal.classList.add('hidden'));
 if (btnCancelPause) btnCancelPause.addEventListener('click', () => pauseModal && pauseModal.classList.add('hidden'));
+
+// Quick Task Suggestions Click Handlers
+document.querySelectorAll('.quick-task-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const taskName = btn.getAttribute('data-task');
+    if (taskName) {
+      if (taskInput) taskInput.value = taskName;
+      if (currentCategory === 'IDLE') currentCategory = 'WORK';
+      await handleStartOrAddTask();
+    }
+  });
+});
+
+// Quick 1-Click Fast Break Handlers
+document.querySelectorAll('.quick-break-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const reason = btn.getAttribute('data-reason') || 'Break';
+    if (ipcRenderer) {
+      await ipcRenderer.invoke('stop-task', { reason, comment: '1-Click Fast Break' });
+    }
+    setRunningState(false, true, reason);
+    setActiveCategoryPill('IDLE', true);
+    await loadFrontBreakdown();
+  });
+});
+
+// Away / Return Notice Toast
+const btnDismissAwayNotice = document.getElementById('btnDismissAwayNotice');
+if (btnDismissAwayNotice) {
+  btnDismissAwayNotice.addEventListener('click', () => {
+    const banner = document.getElementById('awayNoticeBanner');
+    if (banner) banner.classList.add('hidden');
+  });
+}
+
+function showAwayNotice(message) {
+  const banner = document.getElementById('awayNoticeBanner');
+  const textEl = document.getElementById('awayNoticeText');
+  if (banner && textEl) {
+    textEl.textContent = message;
+    banner.classList.remove('hidden');
+    setTimeout(() => {
+      banner.classList.add('hidden');
+    }, 8000);
+  }
+}
 
 // Settings Modal
 if (btnOpenSettings) {
@@ -1437,10 +1526,13 @@ function showDashboardView(state) {
 // Refresh front breakdown every 30 seconds
 setInterval(loadFrontBreakdown, 30000);
 
+let wasSystemIdle = false;
+
 // Listen for state changes from Main Process
 if (ipcRenderer) {
   ipcRenderer.on('agent-state-changed', (event, state) => {
     if (state.user) {
+      const prevIdle = isSystemIdle;
       isSystemIdle = !!state.isIdle;
       showDashboardView(state);
       setActiveCategoryPill(state.taskCategory, state.isPaused);
@@ -1453,7 +1545,9 @@ if (ipcRenderer) {
       }
       if (typeof state.totalActiveSeconds === 'number') {
         sessionSeconds = state.totalActiveSeconds;
-        if (todayTimer) todayTimer.textContent = formatTimerDisplay(sessionSeconds);
+        if (!state.isPaused) {
+          if (todayTimer) todayTimer.textContent = formatTimerDisplay(sessionSeconds);
+        }
         if (displayTaskDuration) displayTaskDuration.textContent = formatHoursMins(sessionSeconds);
       }
       const kpiWork = document.getElementById('kpiTodayWork');
@@ -1463,6 +1557,11 @@ if (ipcRenderer) {
 
       if (liveActiveAppText && state.currentApp) {
         liveActiveAppText.textContent = state.currentApp;
+      }
+
+      // If returning from away/idle
+      if (prevIdle && !isSystemIdle && !state.isPaused && state.isTracking) {
+        showAwayNotice('🕒 Welcome back! Away interval recorded in your break logs.');
       }
 
       // If tracking is active but system is idle / screen off / black screen
