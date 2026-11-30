@@ -1264,6 +1264,143 @@ input:checked + .slider:before {
   transform: translateX(20px);
 }
 
+/* ==========================================================================
+   ENHANCED BREAK & QUICK CONTROLS UX STYLES
+   ========================================================================== */
+
+/* Quick Task & Break Strips */
+.quick-tasks-strip,
+.quick-break-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.quick-strip-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-right: 4px;
+}
+
+.quick-task-btn {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.quick-task-btn:hover {
+  background: #e2e8f0;
+  border-color: #0284c7;
+  color: #0369a1;
+  transform: translateY(-1px);
+}
+
+.quick-break-btn {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.quick-break-btn:hover {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #78350f;
+  transform: translateY(-1px);
+}
+
+/* Dynamic Stopwatch Bar in Break Mode */
+.stopwatch-controls-bar.break-mode {
+  background: linear-gradient(135deg, #78350f 0%, #92400e 100%) !important;
+  border: 1px solid #b45309;
+  box-shadow: 0 8px 24px rgba(180, 83, 9, 0.25);
+  animation: pulse-break-bar 3s infinite alternate ease-in-out;
+}
+
+@keyframes pulse-break-bar {
+  0% { box-shadow: 0 8px 24px rgba(180, 83, 9, 0.2); }
+  100% { box-shadow: 0 8px 28px rgba(245, 158, 11, 0.35); }
+}
+
+/* Prominent Pulsing Resume Button */
+.btn-action-big.start.resume-mode {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
+  color: #ffffff !important;
+  animation: pulse-resume-btn 2s infinite ease-in-out;
+}
+
+@keyframes pulse-resume-btn {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); }
+  70% { transform: scale(1.02); box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+/* Away / Return Notice Toast Banner */
+.away-notice-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  padding: 10px 16px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(30, 64, 175, 0.08);
+  animation: slideDownToast 0.3s ease-out;
+}
+
+@keyframes slideDownToast {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.away-notice-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.away-notice-icon {
+  font-size: 16px;
+}
+
+.away-notice-close {
+  background: transparent;
+  border: none;
+  color: #60a5fa;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.away-notice-close:hover {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
 </style>
 </head>
 <body>
@@ -1338,19 +1475,19 @@ input:checked + .slider:before {
             <span class="nav-label">Live Tracker</span>
           </button>
           <button type="button" class="nav-tab" data-tab="tabTimeline">
-            <span class="nav-icon"></span>
+            <span class="nav-icon">⏱️</span>
             <span class="nav-label">24h Timeline</span>
           </button>
           <button type="button" class="nav-tab" data-tab="tabScreenshots">
-            <span class="nav-icon"></span>
+            <span class="nav-icon">📸</span>
             <span class="nav-label">My Screenshots</span>
           </button>
           <button type="button" class="nav-tab" data-tab="tabApps">
-            <span class="nav-icon"></span>
+            <span class="nav-icon">📊</span>
             <span class="nav-label">Apps & Web</span>
           </button>
           <button type="button" class="nav-tab" data-tab="tabLogs">
-            <span class="nav-icon"></span>
+            <span class="nav-icon">📑</span>
             <span class="nav-label">Timesheets & Logs</span>
           </button>
         </nav>
@@ -1358,11 +1495,11 @@ input:checked + .slider:before {
         <!-- SIDEBAR BOTTOM ACTIONS -->
         <div class="sidebar-bottom">
           <button type="button" id="btnOpenSettings" class="sidebar-btn-action">
-            <span class="action-icon">⚙</span>
+            <span class="action-icon">⚙️</span>
             <span>Settings</span>
           </button>
           <button type="button" id="btnClockOut" class="sidebar-btn-action danger">
-            <span class="action-icon"></span>
+            <span class="action-icon">🚪</span>
             <span>Clock Out for Today</span>
           </button>
         </div>
@@ -1378,7 +1515,7 @@ input:checked + .slider:before {
             <span class="view-date-sub" id="currentHeaderDate">Today's Session</span>
           </div>
 
-          <div class="greeting-clock-badge"><span></span> <span>Secure Work Mode</span></div>
+          <div class="greeting-clock-badge"><span>🛡️</span> <span>Secure Work Mode</span></div>
 
           <div class="header-stats-strip">
             <div class="stat-pill work">
@@ -1406,8 +1543,17 @@ input:checked + .slider:before {
               <p class="greeting-subtitle">Your activity and work time will be tracked when you click <strong>START WORK</strong>.</p>
             </div>
             <div class="greeting-right-badge">
-              <span class="kpi-pill"> Secure Work Mode</span>
+              <span class="kpi-pill">🛡️ Secure Work Mode</span>
             </div>
+          </div>
+
+          <!-- AWAY / RESUME NOTIFICATION TOAST -->
+          <div id="awayNoticeBanner" class="away-notice-banner hidden">
+            <div class="away-notice-left">
+              <span class="away-notice-icon">🕒</span>
+              <span id="awayNoticeText">Welcome back! Away time was automatically recorded to your break log.</span>
+            </div>
+            <button type="button" id="btnDismissAwayNotice" class="away-notice-close" title="Dismiss">✕</button>
           </div>
 
           <!-- KPI METRICS SUMMARY ROW -->
@@ -1439,7 +1585,7 @@ input:checked + .slider:before {
             <div class="tracker-card-header">
               <label class="section-label">What task are you working on right now?</label>
               <div class="active-app-chip">
-                <span class="app-chip-icon">¬ƒ</span>
+                <span class="app-chip-icon">💻</span>
                 <span id="liveActiveAppText">Desktop</span>
               </div>
             </div>
@@ -1457,6 +1603,16 @@ input:checked + .slider:before {
                 <span id="btnAddTaskIcon">➕</span>
                 <span id="btnAddTaskText">Add Task</span>
               </button>
+            </div>
+
+            <!-- Quick Task Suggestions -->
+            <div class="quick-tasks-strip">
+              <span class="quick-strip-label">Quick Suggestions:</span>
+              <button type="button" class="quick-task-btn" data-task="UMR Meta Title & Description">🏷️ UMR Title & Meta</button>
+              <button type="button" class="quick-task-btn" data-task="Backlink Submission & Research">🔗 Backlinks</button>
+              <button type="button" class="quick-task-btn" data-task="Store 2 Sync">🔄 Store Sync</button>
+              <button type="button" class="quick-task-btn" data-task="Client Follow-ups">📞 Follow-ups</button>
+              <button type="button" class="quick-task-btn" data-task="General Work">💼 General Work</button>
             </div>
 
             <!-- 3 Clear Activity Types -->
@@ -1487,12 +1643,21 @@ input:checked + .slider:before {
                   </div>
                 </button>
               </div>
+
+              <!-- Quick 1-Click Fast Break Options -->
+              <div class="quick-break-strip">
+                <span class="quick-strip-label">⚡ Fast Break:</span>
+                <button type="button" class="quick-break-btn" data-reason="Lunch Break">🍱 Lunch Break</button>
+                <button type="button" class="quick-break-btn" data-reason="Tea / Coffee Break">☕ Tea / Coffee</button>
+                <button type="button" class="quick-break-btn" data-reason="Offline Discussion">🤝 Discussion</button>
+                <button type="button" class="quick-break-btn" data-reason="Personal Break">🚶 Personal (15m)</button>
+              </div>
             </div>
 
             <!-- Big Stopwatch & Play Controls -->
-            <div class="stopwatch-controls-bar">
+            <div class="stopwatch-controls-bar" id="stopwatchBar">
               <div class="stopwatch-display-wrap">
-                <span class="stopwatch-label">CURRENT SESSION TIMER</span>
+                <span class="stopwatch-label" id="stopwatchLabel">CURRENT SESSION TIMER</span>
                 <div class="digital-stopwatch" id="todayTimer">0:00</div>
               </div>
 

@@ -171,16 +171,16 @@ navTabs.forEach((tab) => {
 });
 
 if (timelineDatePicker) {
-  timelineDatePicker.addEventListener('change', (e) => loadDesktopTimeline(e.target.value));
+  timelineDatePicker.addEventListener('change', (e) => loadDesktopTimeline(e.target.value, true));
 }
 if (shotsDatePicker) {
-  shotsDatePicker.addEventListener('change', (e) => loadDesktopScreenshots(e.target.value));
+  shotsDatePicker.addEventListener('change', (e) => loadDesktopScreenshots(e.target.value, true));
 }
 if (appsDatePicker) {
-  appsDatePicker.addEventListener('change', (e) => loadDesktopApps(e.target.value));
+  appsDatePicker.addEventListener('change', (e) => loadDesktopApps(e.target.value, true));
 }
 if (logsDatePicker) {
-  logsDatePicker.addEventListener('change', (e) => loadDesktopLogs(e.target.value));
+  logsDatePicker.addEventListener('change', (e) => loadDesktopLogs(e.target.value, true));
 }
 
 const btnSubTabAppsSummary = document.getElementById('btnSubTabAppsSummary');
@@ -193,7 +193,7 @@ if (btnSubTabAppsSummary) {
     if (btnSubTabAppsStream) btnSubTabAppsStream.classList.remove('active');
     const todayStr = getLocalDateString();
     const pickerVal = appsDatePicker ? appsDatePicker.value || todayStr : todayStr;
-    loadDesktopApps(pickerVal);
+    loadDesktopApps(pickerVal, true);
   });
 }
 
@@ -204,7 +204,7 @@ if (btnSubTabAppsStream) {
     if (btnSubTabAppsSummary) btnSubTabAppsSummary.classList.remove('active');
     const todayStr = getLocalDateString();
     const pickerVal = appsDatePicker ? appsDatePicker.value || todayStr : todayStr;
-    loadDesktopApps(pickerVal);
+    loadDesktopApps(pickerVal, true);
   });
 }
 
@@ -215,26 +215,45 @@ if (btnSubTabAppsStream) {
 let selectedTimelineHour = null;
 let cachedTimelineData = null;
 let cachedTimelineDate = null;
+let cachedTimelineTime = 0;
 let appsSubTab = 'summary';
 
-// Load Timeline
-async function loadDesktopTimeline(dateStr) {
+// Load Timeline with Stale-While-Revalidate Smooth Caching
+async function loadDesktopTimeline(dateStr, forceRefresh = false) {
   const container = (document.getElementById('desktopTimelineContainer') || document.getElementById('timelineScrubberBar'));
   if (!container || !ipcRenderer) return;
-  container.innerHTML = `
-    <div class="desktop-loader-box">
-      <div class="desktop-spinner"></div>
-      <p>Loading 24-hour scrubber timeline for ${dateStr}...</p>
-    </div>
-  `;
+
+  const now = Date.now();
+  const hasFreshCache = cachedTimelineData && cachedTimelineDate === dateStr && (now - cachedTimelineTime < 25000);
+
+  // If cache is fresh, render immediately with 0ms lag
+  if (hasFreshCache && !forceRefresh) {
+    renderDesktopTimeline(cachedTimelineData, dateStr);
+    return;
+  }
+
+  // If existing cached data is present for this date, render it immediately while fetching fresh data in background
+  if (cachedTimelineData && cachedTimelineDate === dateStr) {
+    renderDesktopTimeline(cachedTimelineData, dateStr);
+  } else {
+    container.innerHTML = `
+      <div class="desktop-loader-box">
+        <div class="desktop-spinner"></div>
+        <p>Loading 24-hour scrubber timeline for ${dateStr}...</p>
+      </div>
+    `;
+  }
 
   try {
     const data = await ipcRenderer.invoke('get-my-timeline', dateStr);
     cachedTimelineData = data;
     cachedTimelineDate = dateStr;
+    cachedTimelineTime = Date.now();
     renderDesktopTimeline(data, dateStr);
   } catch (e) {
-    container.innerHTML = '<p style="color: #ef4444; font-size: 12px;">Failed to load timeline.</p>';
+    if (!cachedTimelineData) {
+      container.innerHTML = '<p style="color: #ef4444; font-size: 12px; text-align: center; padding: 20px;">Failed to load timeline.</p>';
+    }
   }
 }
 
@@ -452,78 +471,106 @@ function renderDesktopTimeline(data, dateStr) {
   `;
 }
 
-// Load Screenshots Gallery
-async function loadDesktopScreenshots(dateStr) {
+let cachedShotsData = null;
+let cachedShotsDate = null;
+let cachedShotsTime = 0;
+
+function renderDesktopScreenshots(list, dateStr) {
+  const container = document.getElementById('desktopShotsGrid');
+  if (!container) return;
+
+  if (!list || list.length === 0) {
+    container.innerHTML = '<div style="padding: 50px 20px; color: #64748b; font-size: 13px; font-weight: 600; grid-column: 1 / -1; text-align: center; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; margin-top: 12px;"><p style="font-size: 14px; font-weight: 800; color: #1e293b;">No screenshots recorded for ' + dateStr + '</p><p style="font-size: 12px; color: #64748b; margin-top: 6px;">Click <span style="color: #10b981; font-weight: 800;">▶ START WORK</span> on Live Tracker to start automated screen captures.</p></div>';
+    return;
+  }
+
+  const baseUrl = (serverUrlInput && serverUrlInput.value ? serverUrlInput.value : 'https://monitor.improxtech.com').trim().replace(/\/$/, '');
+
+  container.innerHTML = list.map((s) => {
+    const imgUrl = s.filePath.startsWith('http') ? s.filePath : `${baseUrl}${s.filePath}`;
+    const timeFormatted = new Date(s.takenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const taskLabel = s.taskName || s.appName || 'Active Work';
+    const isIdle = s.isIdle || s.category === 'IDLE';
+    const totalKeys = typeof s.intervalKeys === 'number' ? s.intervalKeys : (s.keystrokes || 0);
+    const totalClicks = typeof s.intervalClicks === 'number' ? s.intervalClicks : (s.clicks || s.mouseClicks || 0);
+
+    let actLevel = 0;
+    if (typeof s.activityPercent === 'number') {
+      actLevel = s.activityPercent;
+    } else if (!isIdle && (totalKeys > 0 || totalClicks > 0)) {
+      const keyScore = Math.min(1.0, totalKeys / 70);
+      const clickScore = Math.min(1.0, totalClicks / 25);
+      actLevel = (totalKeys >= 70 && totalClicks >= 25) ? 100 : Math.round((keyScore * 60) + (clickScore * 40));
+    } else {
+      actLevel = 0;
+    }
+    actLevel = Math.min(100, Math.max(0, actLevel));
+    const strokeColor = actLevel >= 70 ? '#10b981' : (actLevel >= 30 ? '#f59e0b' : '#ef4444');
+    const radius = 12;
+    const circumference = 2 * Math.PI * radius;
+    const strokeDashoffset = circumference - (actLevel / 100) * circumference;
+
+    return `
+      <div class="shot-card-item" style="border: 1px solid #cbd5e1; border-radius: 14px; overflow: hidden; background: #ffffff; display: flex; flex-direction: column; cursor: pointer;" onclick="openScreenshotLightbox('${imgUrl}', '${taskLabel.replace(/'/g, "\\\\'")}', '${timeFormatted}')">
+        <div style="width: 100%; aspect-ratio: 16/9; background: #0f172a; overflow: hidden;">
+          <img src="${imgUrl}" alt="${taskLabel}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='https://via.placeholder.com/300x160?text=Screen+Preview'">
+        </div>
+        <div style="padding: 10px 12px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <div style="min-width: 0;">
+            <div style="font-size: 11px; font-family: monospace; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 4px;">
+              <span style="width: 6px; height: 6px; border-radius: 50%; background: #0284c7;"></span>
+              <span>${timeFormatted}</span>
+            </div>
+            <div style="font-size: 10px; font-weight: 700; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">${taskLabel}</div>
+          </div>
+          
+          <div style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; shrink: 0;" title="Activity Level: ${actLevel}%">
+            <svg style="width: 32px; height: 32px; transform: rotate(-90deg);">
+              <circle cx="16" cy="16" r="${radius}" stroke="#e2e8f0" stroke-width="3" fill="transparent" />
+              <circle cx="16" cy="16" r="${radius}" stroke="${strokeColor}" stroke-width="3" fill="transparent" stroke-dasharray="${circumference}" stroke-dashoffset="${strokeDashoffset}" stroke-linecap="round" />
+            </svg>
+            <span style="position: absolute; font-size: 8px; font-weight: 900; color: #0f172a; font-family: monospace;">${actLevel}%</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// Load Screenshots Gallery with Stale-While-Revalidate Smooth Caching
+async function loadDesktopScreenshots(dateStr, forceRefresh = false) {
   const container = document.getElementById('desktopShotsGrid');
   if (!container || !ipcRenderer) return;
-  container.innerHTML = `
-    <div class="desktop-loader-box" style="grid-column: 1 / -1;">
-      <div class="desktop-spinner"></div>
-      <p>Loading verified screen captures for ${dateStr}...</p>
-    </div>
-  `;
+
+  const now = Date.now();
+  const hasFreshCache = cachedShotsData && cachedShotsDate === dateStr && (now - cachedShotsTime < 25000);
+
+  if (hasFreshCache && !forceRefresh) {
+    renderDesktopScreenshots(cachedShotsData, dateStr);
+    return;
+  }
+
+  if (cachedShotsData && cachedShotsDate === dateStr) {
+    renderDesktopScreenshots(cachedShotsData, dateStr);
+  } else {
+    container.innerHTML = `
+      <div class="desktop-loader-box" style="grid-column: 1 / -1;">
+        <div class="desktop-spinner"></div>
+        <p>Loading verified screen captures for ${dateStr}...</p>
+      </div>
+    `;
+  }
 
   try {
     const list = await ipcRenderer.invoke('get-my-screenshots', dateStr);
-    if (!list || list.length === 0) {
-      container.innerHTML = '<div style="padding: 50px 20px; color: #64748b; font-size: 13px; font-weight: 600; grid-column: 1 / -1; text-align: center; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; margin-top: 12px;"><p style="font-size: 14px; font-weight: 800; color: #1e293b;">No screenshots recorded for ' + dateStr + '</p><p style="font-size: 12px; color: #64748b; margin-top: 6px;">Click <span style="color: #10b981; font-weight: 800;">▶ START WORK</span> on Live Tracker to start automated screen captures.</p></div>';
-      return;
-    }
-
-    const baseUrl = (serverUrlInput && serverUrlInput.value ? serverUrlInput.value : 'https://monitor.improxtech.com').trim().replace(/\/$/, '');
-
-    container.innerHTML = list.map((s) => {
-      const imgUrl = s.filePath.startsWith('http') ? s.filePath : `${baseUrl}${s.filePath}`;
-      const timeFormatted = new Date(s.takenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const taskLabel = s.taskName || s.appName || 'Active Work';
-      const isIdle = s.isIdle || s.category === 'IDLE';
-      // 10-minute activity target formula: 70 keys (60%), 25 clicks (40%) = 100%
-      const totalKeys = typeof s.intervalKeys === 'number' ? s.intervalKeys : (s.keystrokes || 0);
-      const totalClicks = typeof s.intervalClicks === 'number' ? s.intervalClicks : (s.clicks || s.mouseClicks || 0);
-
-      let actLevel = 0;
-      if (typeof s.activityPercent === 'number') {
-        actLevel = s.activityPercent;
-      } else if (!isIdle && (totalKeys > 0 || totalClicks > 0)) {
-        const keyScore = Math.min(1.0, totalKeys / 70);
-        const clickScore = Math.min(1.0, totalClicks / 25);
-        actLevel = (totalKeys >= 70 && totalClicks >= 25) ? 100 : Math.round((keyScore * 60) + (clickScore * 40));
-      } else {
-        actLevel = 0;
-      }
-      actLevel = Math.min(100, Math.max(0, actLevel));
-      const strokeColor = actLevel >= 70 ? '#10b981' : (actLevel >= 30 ? '#f59e0b' : '#ef4444');
-      const radius = 12;
-      const circumference = 2 * Math.PI * radius;
-      const strokeDashoffset = circumference - (actLevel / 100) * circumference;
-
-      return `
-        <div class="shot-card-item" style="border: 1px solid #cbd5e1; border-radius: 14px; overflow: hidden; background: #ffffff; display: flex; flex-direction: column; cursor: pointer;" onclick="openScreenshotLightbox('${imgUrl}', '${taskLabel.replace(/'/g, "\\\\'")}', '${timeFormatted}')">
-          <div style="width: 100%; aspect-ratio: 16/9; background: #0f172a; overflow: hidden;">
-            <img src="${imgUrl}" alt="${taskLabel}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='https://via.placeholder.com/300x160?text=Screen+Preview'">
-          </div>
-          <div style="padding: 10px 12px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-            <div style="min-width: 0;">
-              <div style="font-size: 11px; font-family: monospace; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 4px;">
-                <span style="width: 6px; height: 6px; border-radius: 50%; background: #0284c7;"></span>
-                <span>${timeFormatted}</span>
-              </div>
-              <div style="font-size: 10px; font-weight: 700; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">${taskLabel}</div>
-            </div>
-            
-            <div style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; shrink: 0;" title="Activity Level: ${actLevel}%">
-              <svg style="width: 32px; height: 32px; transform: rotate(-90deg);">
-                <circle cx="16" cy="16" r="${radius}" stroke="#e2e8f0" stroke-width="3" fill="transparent" />
-                <circle cx="16" cy="16" r="${radius}" stroke="${strokeColor}" stroke-width="3" fill="transparent" stroke-dasharray="${circumference}" stroke-dashoffset="${strokeDashoffset}" stroke-linecap="round" />
-              </svg>
-              <span style="position: absolute; font-size: 8px; font-weight: 900; color: #0f172a; font-family: monospace;">${actLevel}%</span>
-            </div>
-          </div>
-        </div>
-      `;
-    }).join('');
+    cachedShotsData = list;
+    cachedShotsDate = dateStr;
+    cachedShotsTime = Date.now();
+    renderDesktopScreenshots(list, dateStr);
   } catch (e) {
-    container.innerHTML = '<p style="color: #ef4444; font-size: 12px;">Failed to load screenshots.</p>';
+    if (!cachedShotsData) {
+      container.innerHTML = '<p style="color: #ef4444; font-size: 12px; grid-column: 1 / -1; text-align: center; padding: 20px;">Failed to load screenshots.</p>';
+    }
   }
 }
 
@@ -613,6 +660,8 @@ function consolidateAgentFrontSessions(intervals) {
 }
 
 // Front Screen Activity Timeline Breakdown
+let lastFrontBreakdownJson = '';
+
 async function loadFrontBreakdown() {
   const container = document.getElementById('frontSessionList');
   const countBadge = document.getElementById('frontSessionCount');
@@ -622,6 +671,12 @@ async function loadFrontBreakdown() {
     const todayStr = getLocalDateString();
     const data = await ipcRenderer.invoke('get-my-timeline', todayStr);
     const intervals = data?.intervals || [];
+
+    const jsonKey = JSON.stringify((intervals || []).map(i => ({ id: i.id, s: i.startTime, e: i.endTime, t: i.taskName, c: i.category })));
+    if (jsonKey === lastFrontBreakdownJson && container.children.length > 0) {
+      return; // Skip redraw to eliminate UI flickering when sessions are identical
+    }
+    lastFrontBreakdownJson = jsonKey;
 
     if (!intervals.length) {
       container.innerHTML = `
@@ -668,18 +723,34 @@ async function loadFrontBreakdown() {
   }
 }
 
-// Load Apps & Web History
-async function loadDesktopApps(dateStr) {
+let cachedAppsHtml = '';
+let cachedAppsDate = '';
+let cachedAppsSubTab = '';
+let cachedAppsTime = 0;
+
+// Load Apps & Web History with Smooth Instant Caching
+async function loadDesktopApps(dateStr, forceRefresh = false) {
   const container = document.getElementById('desktopAppsContainer');
   if (!container || !ipcRenderer) return;
 
-  if (appsSubTab === 'stream') {
+  const now = Date.now();
+  if (cachedAppsHtml && cachedAppsDate === dateStr && cachedAppsSubTab === appsSubTab && (now - cachedAppsTime < 25000) && !forceRefresh) {
+    container.innerHTML = cachedAppsHtml;
+    return;
+  }
+
+  if (cachedAppsHtml && cachedAppsDate === dateStr && cachedAppsSubTab === appsSubTab) {
+    container.innerHTML = cachedAppsHtml;
+  } else {
     container.innerHTML = `
       <div class="desktop-loader-box">
         <div class="desktop-spinner"></div>
-        <p>Loading 20-second live telemetry stream for ${dateStr}...</p>
+        <p>Loading application and website history for ${dateStr}...</p>
       </div>
     `;
+  }
+
+  if (appsSubTab === 'stream') {
     try {
       const data = await ipcRenderer.invoke('get-my-timeline', dateStr);
       const blocks = (data && data.activityBlocks) ? data.activityBlocks : [];
@@ -733,8 +804,14 @@ async function loadDesktopApps(dateStr) {
           </table>
         </div>
       `;
+      cachedAppsHtml = container.innerHTML;
+      cachedAppsDate = dateStr;
+      cachedAppsSubTab = appsSubTab;
+      cachedAppsTime = Date.now();
     } catch (e) {
-      container.innerHTML = '<p style="color: #ef4444; font-size: 12px;">Failed to load live 20s stream.</p>';
+      if (!cachedAppsHtml) {
+        container.innerHTML = '<p style="color: #ef4444; font-size: 12px; text-align: center; padding: 20px;">Failed to load live 20s stream.</p>';
+      }
     }
     return;
   }
@@ -805,21 +882,42 @@ async function loadDesktopApps(dateStr) {
         </div>
       </div>
     `;
+    cachedAppsHtml = container.innerHTML;
+    cachedAppsDate = dateStr;
+    cachedAppsSubTab = appsSubTab;
+    cachedAppsTime = Date.now();
   } catch (e) {
-    container.innerHTML = '<p style="color: #ef4444; font-size: 12px;">Failed to load analytics.</p>';
+    if (!cachedAppsHtml) {
+      container.innerHTML = '<p style="color: #ef4444; font-size: 12px; text-align: center; padding: 20px;">Failed to load analytics.</p>';
+    }
   }
 }
 
-// Load Detailed Logs & Employee Timesheet
-async function loadDesktopLogs(dateStr) {
+let cachedLogsHtml = '';
+let cachedLogsDate = '';
+let cachedLogsTime = 0;
+
+// Load Detailed Logs & Employee Timesheet with Smooth Instant Caching
+async function loadDesktopLogs(dateStr, forceRefresh = false) {
   const container = document.getElementById('desktopLogsContainer');
   if (!container || !ipcRenderer) return;
-  container.innerHTML = `
-    <div class="desktop-loader-box">
-      <div class="desktop-spinner"></div>
-      <p>Loading employee timesheet and productivity data for ${dateStr}...</p>
-    </div>
-  `;
+
+  const now = Date.now();
+  if (cachedLogsHtml && cachedLogsDate === dateStr && (now - cachedLogsTime < 25000) && !forceRefresh) {
+    container.innerHTML = cachedLogsHtml;
+    return;
+  }
+
+  if (cachedLogsHtml && cachedLogsDate === dateStr) {
+    container.innerHTML = cachedLogsHtml;
+  } else {
+    container.innerHTML = `
+      <div class="desktop-loader-box">
+        <div class="desktop-spinner"></div>
+        <p>Loading employee timesheet and productivity data for ${dateStr}...</p>
+      </div>
+    `;
+  }
 
   try {
     const [timelineData, reportsList] = await Promise.all([
@@ -1002,8 +1100,14 @@ async function loadDesktopLogs(dateStr) {
         </div>
       </div>
     `;
+
+    cachedLogsHtml = container.innerHTML;
+    cachedLogsDate = dateStr;
+    cachedLogsTime = Date.now();
   } catch (e) {
-    container.innerHTML = '<p style="color: #ef4444; font-size: 12px;">Failed to load timesheet logs.</p>';
+    if (!cachedLogsHtml) {
+      container.innerHTML = '<p style="color: #ef4444; font-size: 12px; text-align: center; padding: 20px;">Failed to load timesheet logs.</p>';
+    }
   }
 }
 
@@ -1031,6 +1135,9 @@ function formatHoursMins(sec) {
   return m + 'm';
 }
 
+let breakInterval = null;
+let breakSeconds = 0;
+
 function startDigitalTimer() {
   if (timerInterval) clearInterval(timerInterval);
   timerInterval = setInterval(() => {
@@ -1046,6 +1153,25 @@ function stopDigitalTimer() {
   if (timerInterval) {
     clearInterval(timerInterval);
     timerInterval = null;
+  }
+}
+
+function startBreakTimer() {
+  if (breakInterval) clearInterval(breakInterval);
+  breakSeconds = 0;
+  if (todayTimer) todayTimer.textContent = '0:00';
+  breakInterval = setInterval(() => {
+    breakSeconds++;
+    if (todayTimer && isPaused) {
+      todayTimer.textContent = formatTimerDisplay(breakSeconds);
+    }
+  }, 1000);
+}
+
+function stopBreakTimer() {
+  if (breakInterval) {
+    clearInterval(breakInterval);
+    breakInterval = null;
   }
 }
 
@@ -1070,8 +1196,15 @@ function setRunningState(running, paused = false, pauseReason = '') {
   isRunning = running;
   isPaused = paused;
 
+  const stopwatchBar = document.getElementById('stopwatchBar');
+  const stopwatchLabel = document.getElementById('stopwatchLabel');
+
   if (running && !paused) {
-    if (btnPlay) btnPlay.classList.add('hidden');
+    stopBreakTimer();
+    if (btnPlay) {
+      btnPlay.classList.add('hidden');
+      btnPlay.classList.remove('resume-mode');
+    }
     if (btnStop) {
       btnStop.classList.remove('hidden');
       const stopLabel = btnStop.querySelector('.btn-label');
@@ -1080,6 +1213,9 @@ function setRunningState(running, paused = false, pauseReason = '') {
       if (stopIcon) stopIcon.textContent = '☕';
     }
 
+    if (stopwatchBar) stopwatchBar.classList.remove('break-mode');
+    if (stopwatchLabel) stopwatchLabel.textContent = 'CURRENT SESSION TIMER';
+
     if (liveStatusPill) {
       liveStatusPill.className = 'status-indicator-pill working';
       if (liveStatusText) liveStatusText.textContent = currentCategory === 'COMMUNICATION' ? 'IN MEETING / CALL' : 'WORKING';
@@ -1087,8 +1223,12 @@ function setRunningState(running, paused = false, pauseReason = '') {
     if (headerStatusDot) headerStatusDot.style.background = '#22c55e';
     startDigitalTimer();
   } else if (paused) {
+    stopDigitalTimer();
+    startBreakTimer();
+
     if (btnPlay) {
       btnPlay.classList.remove('hidden');
+      btnPlay.classList.add('resume-mode');
       const playLabel = btnPlay.querySelector('.btn-label');
       if (playLabel) playLabel.textContent = 'RESUME WORK';
       const playIcon = btnPlay.querySelector('.btn-icon');
@@ -1096,21 +1236,28 @@ function setRunningState(running, paused = false, pauseReason = '') {
     }
     if (btnStop) btnStop.classList.add('hidden');
 
+    if (stopwatchBar) stopwatchBar.classList.add('break-mode');
+    if (stopwatchLabel) stopwatchLabel.textContent = pauseReason ? (`BREAK: ${pauseReason.toUpperCase()}`) : 'BREAK SESSION TIMER';
+
     if (liveStatusPill) {
       liveStatusPill.className = 'status-indicator-pill paused';
       if (liveStatusText) liveStatusText.textContent = pauseReason ? ('ON BREAK: ' + pauseReason) : 'ON BREAK';
     }
     if (headerStatusDot) headerStatusDot.style.background = '#f59e0b';
-    stopDigitalTimer();
   } else {
+    stopBreakTimer();
     if (btnPlay) {
       btnPlay.classList.remove('hidden');
+      btnPlay.classList.remove('resume-mode');
       const playLabel = btnPlay.querySelector('.btn-label');
       if (playLabel) playLabel.textContent = 'START WORK';
       const playIcon = btnPlay.querySelector('.btn-icon');
       if (playIcon) playIcon.textContent = '▶️';
     }
     if (btnStop) btnStop.classList.add('hidden');
+
+    if (stopwatchBar) stopwatchBar.classList.remove('break-mode');
+    if (stopwatchLabel) stopwatchLabel.textContent = 'CURRENT SESSION TIMER';
 
     if (liveStatusPill) {
       liveStatusPill.className = 'status-indicator-pill standby';
@@ -1174,9 +1321,16 @@ async function handleStartOrAddTask() {
   }
   setActiveCategoryPill(currentCategory, false);
 
-  const task = (taskInput && taskInput.value ? taskInput.value : 'General Work').trim();
+  const rawInput = taskInput && taskInput.value ? taskInput.value.trim() : '';
+  const task = rawInput || (currentTaskName && currentTaskName !== 'General Work' ? currentTaskName : 'General Work');
   currentTaskName = task;
   if (displayTaskTitle) displayTaskTitle.textContent = task;
+
+  // Clear task input bar immediately so employee has an empty, clean input ready for next task
+  if (taskInput) {
+    taskInput.value = '';
+    taskInput.placeholder = `Currently tracking: "${task}" — Type next task anytime`;
+  }
 
   // Visual loader on button
   if (btnAddTask) {
@@ -1191,7 +1345,7 @@ async function handleStartOrAddTask() {
     frontContainer.innerHTML = `
       <div class="agent-inline-loader" id="taskAddingIndicator">
         <div class="agent-inline-spinner"></div>
-        <span>Adding task session <strong>"${task}"</strong> and syncing timeline...</span>
+        <span>Tracking task: <strong>"${task}"</strong>...</span>
       </div>
       ${existingContent}
     `;
@@ -1264,6 +1418,52 @@ if (btnConfirmPause) {
 
 if (btnClosePause) btnClosePause.addEventListener('click', () => pauseModal && pauseModal.classList.add('hidden'));
 if (btnCancelPause) btnCancelPause.addEventListener('click', () => pauseModal && pauseModal.classList.add('hidden'));
+
+// Quick Task Suggestions Click Handlers
+document.querySelectorAll('.quick-task-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const taskName = btn.getAttribute('data-task');
+    if (taskName) {
+      if (taskInput) taskInput.value = taskName;
+      if (currentCategory === 'IDLE') currentCategory = 'WORK';
+      await handleStartOrAddTask();
+    }
+  });
+});
+
+// Quick 1-Click Fast Break Handlers
+document.querySelectorAll('.quick-break-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const reason = btn.getAttribute('data-reason') || 'Break';
+    if (ipcRenderer) {
+      await ipcRenderer.invoke('stop-task', { reason, comment: '1-Click Fast Break' });
+    }
+    setRunningState(false, true, reason);
+    setActiveCategoryPill('IDLE', true);
+    await loadFrontBreakdown();
+  });
+});
+
+// Away / Return Notice Toast
+const btnDismissAwayNotice = document.getElementById('btnDismissAwayNotice');
+if (btnDismissAwayNotice) {
+  btnDismissAwayNotice.addEventListener('click', () => {
+    const banner = document.getElementById('awayNoticeBanner');
+    if (banner) banner.classList.add('hidden');
+  });
+}
+
+function showAwayNotice(message) {
+  const banner = document.getElementById('awayNoticeBanner');
+  const textEl = document.getElementById('awayNoticeText');
+  if (banner && textEl) {
+    textEl.textContent = message;
+    banner.classList.remove('hidden');
+    setTimeout(() => {
+      banner.classList.add('hidden');
+    }, 8000);
+  }
+}
 
 // Settings Modal
 if (btnOpenSettings) {
@@ -1418,10 +1618,15 @@ function showDashboardView(state) {
 
   if (state.currentTask) {
     currentTaskName = state.currentTask;
-    if (taskInput) taskInput.value = state.currentTask;
     if (displayTaskTitle) displayTaskTitle.textContent = state.currentTask;
+    if (taskInput && document.activeElement !== taskInput && !taskInput.value) {
+      taskInput.placeholder = `Currently tracking: "${state.currentTask}" — Type next task anytime`;
+    }
   } else {
     if (displayTaskTitle) displayTaskTitle.textContent = 'Ready to track work';
+    if (taskInput && !taskInput.value) {
+      taskInput.placeholder = 'What task are you working on right now?';
+    }
   }
 
   const kpiWork = document.getElementById('kpiTodayWork');
@@ -1437,10 +1642,13 @@ function showDashboardView(state) {
 // Refresh front breakdown every 30 seconds
 setInterval(loadFrontBreakdown, 30000);
 
+let wasSystemIdle = false;
+
 // Listen for state changes from Main Process
 if (ipcRenderer) {
   ipcRenderer.on('agent-state-changed', (event, state) => {
     if (state.user) {
+      const prevIdle = isSystemIdle;
       isSystemIdle = !!state.isIdle;
       showDashboardView(state);
       setActiveCategoryPill(state.taskCategory, state.isPaused);
@@ -1453,7 +1661,9 @@ if (ipcRenderer) {
       }
       if (typeof state.totalActiveSeconds === 'number') {
         sessionSeconds = state.totalActiveSeconds;
-        if (todayTimer) todayTimer.textContent = formatTimerDisplay(sessionSeconds);
+        if (!state.isPaused) {
+          if (todayTimer) todayTimer.textContent = formatTimerDisplay(sessionSeconds);
+        }
         if (displayTaskDuration) displayTaskDuration.textContent = formatHoursMins(sessionSeconds);
       }
       const kpiWork = document.getElementById('kpiTodayWork');
@@ -1465,6 +1675,11 @@ if (ipcRenderer) {
         liveActiveAppText.textContent = state.currentApp;
       }
 
+      // If returning from away/idle
+      if (prevIdle && !isSystemIdle && !state.isPaused && state.isTracking) {
+        showAwayNotice('🕒 Welcome back! Away interval recorded in your break logs.');
+      }
+
       // If tracking is active but system is idle / screen off / black screen
       if (state.isTracking && !state.isPaused && isSystemIdle) {
         if (liveStatusPill) {
@@ -1474,5 +1689,18 @@ if (ipcRenderer) {
         if (headerStatusDot) headerStatusDot.style.background = '#f59e0b';
       }
     }
+  });
+}
+
+// On initial app launch: Immediately check if user is already logged in for 0ms instant dashboard display
+if (ipcRenderer) {
+  ipcRenderer.invoke('get-agent-state').then((state) => {
+    if (state && state.user) {
+      showDashboardView(state);
+    } else {
+      showLoginView();
+    }
+  }).catch(() => {
+    showLoginView();
   });
 }
