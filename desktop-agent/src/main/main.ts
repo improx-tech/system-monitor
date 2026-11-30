@@ -160,6 +160,13 @@ class AgentApplication {
     powerMonitor.on('resume', async () => {
       console.log('⏰ System woke up from sleep -> Resuming tracking.');
       if (this.isTracking) {
+        if (this.sleepStartTime > 0) {
+          const sleepDurationSeconds = Math.round((Date.now() - this.sleepStartTime) / 1000);
+          if (sleepDurationSeconds >= 60) {
+            console.log(`☕ Crediting ${sleepDurationSeconds}s sleep break on resume.`);
+            await this.recordBreakTime(sleepDurationSeconds, 'Laptop Sleep Break', new Date(this.sleepStartTime));
+          }
+        }
         this.sleepStartTime = 0;
         this.resumeTracking();
         await this.refreshTodayAttendance();
@@ -169,6 +176,13 @@ class AgentApplication {
     powerMonitor.on('unlock-screen', async () => {
       console.log('🔓 Screen unlocked -> Resuming tracking.');
       if (this.isTracking) {
+        if (this.sleepStartTime > 0) {
+          const lockDurationSeconds = Math.round((Date.now() - this.sleepStartTime) / 1000);
+          if (lockDurationSeconds >= 60) {
+            console.log(`☕ Crediting ${lockDurationSeconds}s lock screen break on unlock.`);
+            await this.recordBreakTime(lockDurationSeconds, 'Screen Lock Break', new Date(this.sleepStartTime));
+          }
+        }
         this.sleepStartTime = 0;
         this.resumeTracking();
         await this.refreshTodayAttendance();
@@ -415,6 +429,9 @@ class AgentApplication {
     if (durationSeconds <= 0) return;
     console.log(`☕ Recording ${durationSeconds}s break for: ${reason}`);
 
+    // Distinct timestamp (+1000ms) so deduplication never clashes with pre-sleep samples
+    const recordedTimestamp = new Date(occurredAt.getTime() + 1000);
+
     const breakItem = {
       appName: 'Break',
       processName: 'System Sleep / Lock',
@@ -427,7 +444,7 @@ class AgentApplication {
       mouseClicks: 0,
       keystrokes: 0,
       isIdle: true,
-      recordedAt: occurredAt.toISOString()
+      recordedAt: recordedTimestamp.toISOString()
     };
 
     try {

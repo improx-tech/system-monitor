@@ -4,7 +4,7 @@ import { prisma } from '../config/prisma';
 import { resolveAppInfo } from '../config/appCategories';
 import { socketService } from '../services/socketService';
 import { config } from '../config/environment';
-import { getCompanyTodayString, sanitizeAttendanceTimes } from '../utils/timeZone';
+import { getCompanyTodayString, getDayBounds, sanitizeAttendanceTimes } from '../utils/timeZone';
 import path from 'path';
 
 export interface ActivityBatchItem {
@@ -118,6 +118,10 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       const seenInBatch = new Set<number>();
 
       filteredActivities = activities.filter(item => {
+        // Never filter out Break or Sleep records (they represent elapsed gap time)
+        const isBreakRecord = item.appName === 'Break' || (item.category === 'IDLE' && (item.durationSeconds || 0) > 60);
+        if (isBreakRecord) return true;
+
         if (!item.recordedAt) return true;
         const timeMs = new Date(item.recordedAt).getTime();
         if (isNaN(timeMs)) return true;
@@ -146,7 +150,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
         combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
         totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-        latestVersion: '1.0.2',
+        latestVersion: '1.0.3',
         updateUrl: '/updates/latest.yml'
       });
     }
@@ -214,6 +218,47 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         recordedAt: itemRecordTime
       };
     });
+
+    // Auto-detect and credit unrecorded offline / sleep gaps (>90s) between last active time and current batch
+    const userRecord = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { lastActiveAt: true }
+    });
+
+    const hasIncomingBreakRecord = filteredActivities.some(a => a.appName === 'Break' || (a.isIdle && (a.durationSeconds || 0) > 60));
+
+    if (userRecord?.lastActiveAt && !hasIncomingBreakRecord && !isCatchUp) {
+      const todayBounds = getDayBounds(todayCompany);
+      const effectiveStartMs = Math.max(userRecord.lastActiveAt.getTime(), todayBounds.startOfDay.getTime());
+      const gapTotalSec = Math.floor((now.getTime() - effectiveStartMs) / 1000);
+      const incomingBatchDuration = filteredActivities.reduce((sum, a) => sum + (a.durationSeconds || 30), 0);
+      const unrecordedGap = gapTotalSec - incomingBatchDuration;
+
+      // If gap exceeds 90s (laptop lid closed, screen locked, or PC shut down during lunch/break)
+      if (unrecordedGap >= 60) {
+        if (!dateGroups[todayCompany]) {
+          dateGroups[todayCompany] = { active: 0, idle: 0, pause: 0, minTime: userRecord.lastActiveAt };
+        }
+        dateGroups[todayCompany].idle += unrecordedGap;
+
+        createRecords.push({
+          userId,
+          appName: 'Break',
+          processName: 'System Inactive / Away',
+          windowTitle: 'Away / Inactivity Break',
+          domain: null,
+          url: null,
+          taskName: 'Away / Idle Break',
+          comment: 'Away / Inactivity Break',
+          category: 'IDLE',
+          durationSeconds: unrecordedGap,
+          mouseClicks: 0,
+          keystrokes: 0,
+          isIdle: true,
+          recordedAt: new Date(effectiveStartMs + 1000)
+        });
+      }
+    }
 
     await prisma.activityLog.createMany({
       data: createRecords
@@ -369,7 +414,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
       combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
       totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-      latestVersion: '1.0.2',
+      latestVersion: '1.0.3',
       updateUrl: '/updates/latest.yml'
     });
   } catch (error: any) {
