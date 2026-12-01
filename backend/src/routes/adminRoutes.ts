@@ -23,6 +23,7 @@ import {
   getDetailedReports,
   wipeDatabaseData,
   getActivityStream,
+  getAdminAccounts,
   changeAdminCredentials,
   executeConsoleCommand
 } from '../controllers/adminController';
@@ -79,6 +80,7 @@ router.get('/settings', getSettings);
 router.put('/settings', updateSettings);
 
 // Change Management — Admin Credential Update
+router.get('/change-management/accounts', getAdminAccounts);
 router.put('/change-management/credentials', changeAdminCredentials);
 
 // VPS Console — Execute shell command on server
