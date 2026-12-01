@@ -18,3 +18,9 @@ export function setStoredEmployeeId(id: string): void {
     window.dispatchEvent(new CustomEvent('improx-employee-changed', { detail: id }));
   } catch (e) {}
 }
+
+export function notifyEmployeesUpdated(): void {
+  try {
+    window.dispatchEvent(new CustomEvent('improx-employees-updated'));
+  } catch (e) {}
+}

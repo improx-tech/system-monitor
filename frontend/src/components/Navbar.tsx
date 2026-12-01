@@ -42,18 +42,37 @@ export const Navbar: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (isAdminOrHR) {
+    const loadEmployees = () => {
+      if (!isAdminOrHR) return;
       api.get('/admin/employees').then((res) => {
-        setEmployees(res.data.employees || []);
+        const list: Employee[] = res.data.employees || [];
+        setEmployees(list);
+        setSelectedUserId((prev) => {
+          if (prev && !list.some((e) => e.id === prev)) {
+            setStoredEmployeeId('');
+            return '';
+          }
+          return prev;
+        });
       }).catch(() => {});
-    }
+    };
 
-    const handler = (e: any) => {
+    loadEmployees();
+
+    const onSelectionChange = (e: any) => {
       setSelectedUserId(e.detail || '');
     };
-    window.addEventListener('improx-employee-changed', handler);
-    return () => window.removeEventListener('improx-employee-changed', handler);
-  }, [isAdminOrHR]);
+    const onListUpdated = () => {
+      loadEmployees();
+    };
+
+    window.addEventListener('improx-employee-changed', onSelectionChange);
+    window.addEventListener('improx-employees-updated', onListUpdated);
+    return () => {
+      window.removeEventListener('improx-employee-changed', onSelectionChange);
+      window.removeEventListener('improx-employees-updated', onListUpdated);
+    };
+  }, [isAdminOrHR, location.pathname]);
 
   const handleSelectEmployee = (id: string) => {
     setSelectedUserId(id);

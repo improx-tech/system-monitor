@@ -4,7 +4,7 @@ import { Employee, TimelineInterval } from '../types';
 import { AddEmployeeModal } from '../components/AddEmployeeModal';
 import { EditEmployeeModal } from '../components/EditEmployeeModal';
 import { ActivityTimelineView } from '../components/ScrinTimelineView';
-import { getStoredEmployeeId, setStoredEmployeeId } from '../utils/selection';
+import { getStoredEmployeeId, setStoredEmployeeId, notifyEmployeesUpdated } from '../utils/selection';
 import { formatHoursToTime, getTodayLocalDateString } from '../utils/format';
 import {
   Users,
@@ -111,8 +111,12 @@ export const Employees: React.FC = () => {
     if (!window.confirm(`Are you sure you want to PERMANENTLY delete ${name} and all their records from the database?`)) return;
     try {
       await api.delete(`/admin/employees/${id}`);
-      if (selectedUserId === id) setSelectedUserId('');
-      fetchEmployees();
+      if (selectedUserId === id) {
+        setSelectedUserId('');
+        setStoredEmployeeId('');
+      }
+      await fetchEmployees();
+      notifyEmployeesUpdated();
     } catch (err) {
       console.error('Failed to delete employee', err);
     }
@@ -413,7 +417,10 @@ export const Employees: React.FC = () => {
       <AddEmployeeModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        onSuccess={fetchEmployees}
+        onSuccess={() => {
+          fetchEmployees();
+          notifyEmployeesUpdated();
+        }}
       />
 
       {editingEmployee && (
@@ -423,7 +430,10 @@ export const Employees: React.FC = () => {
             setIsEditModalOpen(false);
             setEditingEmployee(null);
           }}
-          onSuccess={fetchEmployees}
+          onSuccess={() => {
+            fetchEmployees();
+            notifyEmployeesUpdated();
+          }}
           employee={editingEmployee}
         />
       )}

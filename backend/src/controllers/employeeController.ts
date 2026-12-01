@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { prisma } from '../config/prisma';
-import { buildTimelineIntervals } from './adminController';
+import { buildTimelineIntervals, reconcileTimelineBreaks } from './adminController';
 import { extractYouTubeVideoTitle } from '../config/appCategories';
 import { getCompanyTodayString, getDayBounds, sanitizeAttendanceTimes } from '../utils/timeZone';
 
@@ -139,10 +139,11 @@ export async function getMyTimeline(req: AuthenticatedRequest, res: Response) {
       })
     ]);
 
-    const intervals = buildTimelineIntervals(logs, screenshots, offlineTimes);
+    const rawIntervals = buildTimelineIntervals(logs, screenshots, offlineTimes);
 
     const now = new Date();
     const sanitizedAtt = attendance ? sanitizeAttendanceTimes(attendance, now) : null;
+    const intervals = reconcileTimelineBreaks(rawIntervals, attendance, sanitizedAtt, now, (user as any)?.status);
 
     return res.status(200).json({
       success: true,
