@@ -1177,34 +1177,71 @@ export async function exportTimesheetsCSV(req: Request, res: Response) {
   }
 }
 
-// Change Management — Update admin credentials (email / password)
+// Change Management — List admin/manager accounts (no sensitive fields)
+export async function getAdminAccounts(req: Request, res: Response) {
+  try {
+    const accounts = await prisma.user.findMany({
+      where: {
+        role: { in: ['ADMIN', 'MANAGER'] },
+        isActive: true
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        department: true
+      },
+      orderBy: [{ role: 'asc' }, { name: 'asc' }]
+    });
+
+    return res.status(200).json({ success: true, accounts });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+}
+
+// Change Management — Update admin/super-admin credentials (email / password)
 export async function changeAdminCredentials(req: Request, res: Response) {
   try {
     const adminUser = (req as any).user;
-    const { currentPassword, newPassword, newEmail } = req.body;
+    const { targetUserId, currentPassword, newPassword, newEmail } = req.body;
 
     if (!currentPassword) {
-      return res.status(400).json({ success: false, message: 'Current password is required.' });
+      return res.status(400).json({ success: false, message: 'Your current admin password is required for verification.' });
     }
 
-    const admin = await prisma.user.findUnique({ where: { id: adminUser.userId } });
-    if (!admin) {
-      return res.status(404).json({ success: false, message: 'Admin user not found.' });
+    const actingAdmin = await prisma.user.findUnique({ where: { id: adminUser.userId } });
+    if (!actingAdmin) {
+      return res.status(404).json({ success: false, message: 'Authenticated admin user not found.' });
     }
 
-    const passwordMatch = await bcrypt.compare(currentPassword, admin.password);
+    const passwordMatch = await bcrypt.compare(currentPassword, actingAdmin.password);
     if (!passwordMatch) {
-      return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
+      return res.status(401).json({ success: false, message: 'Your current admin password is incorrect.' });
+    }
+
+    const resolvedTargetId = (targetUserId && typeof targetUserId === 'string') ? targetUserId : actingAdmin.id;
+
+    // Non-ADMIN managers may only modify their own credentials
+    if (actingAdmin.role !== 'ADMIN' && resolvedTargetId !== actingAdmin.id) {
+      return res.status(403).json({ success: false, message: 'Only Admin / Super Admin can update another admin account.' });
+    }
+
+    const targetAccount = await prisma.user.findUnique({ where: { id: resolvedTargetId } });
+    if (!targetAccount || (targetAccount.role !== 'ADMIN' && targetAccount.role !== 'MANAGER')) {
+      return res.status(404).json({ success: false, message: 'Target admin account not found.' });
     }
 
     const updateData: any = {};
+    const cleanEmail = typeof newEmail === 'string' ? newEmail.toLowerCase().trim() : '';
 
-    if (newEmail && newEmail !== admin.email) {
-      const existing = await prisma.user.findUnique({ where: { email: newEmail } });
-      if (existing) {
+    if (cleanEmail && cleanEmail !== targetAccount.email) {
+      const existing = await prisma.user.findUnique({ where: { email: cleanEmail } });
+      if (existing && existing.id !== targetAccount.id) {
         return res.status(409).json({ success: false, message: 'That email is already in use by another account.' });
       }
-      updateData.email = newEmail;
+      updateData.email = cleanEmail;
     }
 
     if (newPassword) {
@@ -1218,7 +1255,11 @@ export async function changeAdminCredentials(req: Request, res: Response) {
       return res.status(400).json({ success: false, message: 'No changes provided. Please supply a new email or new password.' });
     }
 
-    await prisma.user.update({ where: { id: admin.id }, data: updateData });
+    const updated = await prisma.user.update({
+      where: { id: targetAccount.id },
+      data: updateData,
+      select: { id: true, name: true, email: true, role: true }
+    });
 
     const changes: string[] = [];
     if (updateData.email) changes.push('email');
@@ -1226,7 +1267,9 @@ export async function changeAdminCredentials(req: Request, res: Response) {
 
     return res.status(200).json({
       success: true,
-      message: `Admin ${changes.join(' and ')} updated successfully. Please log in again if you changed your password.`
+      account: updated,
+      updatedSelf: targetAccount.id === actingAdmin.id,
+      message: `${updated.name} (${updated.email}) ${changes.join(' and ')} updated successfully.`
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
