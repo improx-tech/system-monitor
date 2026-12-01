@@ -1626,9 +1626,20 @@ function tickClock() {
 setInterval(tickClock, 1000);
 tickClock();
 
+function updateVersionBadges(version) {
+  if (!version) return;
+  const loginBadge = document.getElementById('loginVersionBadge');
+  const sidebarBadge = document.getElementById('sidebarVersionBadge');
+  const settingsBadge = document.getElementById('settingsVersionBadge');
+  if (loginBadge) loginBadge.textContent = `Desktop Agent v${version}`;
+  if (sidebarBadge) sidebarBadge.textContent = `Agent Version: v${version}`;
+  if (settingsBadge) settingsBadge.textContent = `v${version}`;
+}
+
 function showDashboardView(state) {
   if (loginView) loginView.classList.add('hidden');
   if (agentDashboardView) agentDashboardView.classList.remove('hidden');
+  if (state.appVersion) updateVersionBadges(state.appVersion);
 
   const name = state.user?.name || 'Employee';
   if (userName) userName.textContent = name;
@@ -1716,6 +1727,7 @@ if (ipcRenderer) {
 // On initial app launch: Immediately check if user is already logged in for 0ms instant dashboard display
 if (ipcRenderer) {
   ipcRenderer.invoke('get-agent-state').then((state) => {
+    if (state && state.appVersion) updateVersionBadges(state.appVersion);
     if (state && state.user) {
       showDashboardView(state);
     } else {
