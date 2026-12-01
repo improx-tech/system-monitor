@@ -111,6 +111,8 @@ export function sanitizeAttendanceTimes(att: {
   const maxRemainingForBreaks = Math.max(0, maxAllowedSeconds - active);
   const combinedBreaks = idle + pause;
 
+  const isOpenTodayShift = !att.clockOutAt && (!att.date || att.date === getCompanyTodayString(asOf));
+
   if (combinedBreaks > maxRemainingForBreaks) {
     if (combinedBreaks > 0) {
       idle = Math.round((idle / combinedBreaks) * maxRemainingForBreaks);
@@ -121,10 +123,13 @@ export function sanitizeAttendanceTimes(att: {
     }
   } else if (combinedBreaks < maxRemainingForBreaks) {
     // Unrecorded offline / sleep / away gap:
-    // If employee closed laptop, shut down PC, or walked away without clicking pause,
-    // the unrecorded shift time is automatically credited to idle/break time so total shift time equals physical clock time.
+    // On an actively running today shift, allow a 60s grace buffer for the 30s sampling upload window
+    // so live Break/Idle doesn't jitter (3s -> 18s -> 3s) while waiting for the next 30s packet.
+    // Once offline/away >= 60s (or once clocked out / past day), credit the full gap automatically.
     const unrecordedGap = maxRemainingForBreaks - combinedBreaks;
-    idle += unrecordedGap;
+    if (!isOpenTodayShift || unrecordedGap >= 60) {
+      idle += unrecordedGap;
+    }
   }
 
   const finalBreaks = idle + pause;

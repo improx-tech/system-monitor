@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { TimelineInterval, ActivityCategory } from '../types';
 import { API_BASE_URL } from '../services/api';
-import { formatHoursToTime } from '../utils/format';
+import { formatHoursToTime, formatSecondsToTime } from '../utils/format';
 import { ScreenshotModal } from './ScreenshotModal';
 import { AddOfflineTimeModal } from './AddOfflineTimeModal';
 import {
@@ -555,7 +555,7 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
                 const appCounts: Record<string, number> = {};
                 hourBlocks.forEach((b) => {
                   const app = b.appName || 'Desktop App';
-                  appCounts[app] = (appCounts[app] || 0) + 0.33;
+                  appCounts[app] = (appCounts[app] || 0) + ((b.durationSeconds || 30) / 60);
                 });
 
                 const appList = Object.entries(appCounts).sort((a, b) => b[1] - a[1]);
@@ -579,19 +579,31 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
           )}
 
           <div className="flex flex-wrap items-center gap-2">
-            {['ALL', 'WORK', 'COMMUNICATION', 'BROWSING', 'IDLE'].map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setFilterCategory(cat)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filterCategory === cat
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {cat === 'ALL' ? 'All Activities' : categoryColors[cat as ActivityCategory]?.label || cat}
-              </button>
-            ))}
+            {['ALL', 'WORK', 'COMMUNICATION', 'BROWSING', 'IDLE'].map((cat) => {
+              const catTotalSec = intervals
+                .filter((inv) => (cat === 'ALL' || inv.category === cat) && (selectedHour === null || new Date(inv.startTime).getHours() === selectedHour))
+                .reduce((sum, inv) => sum + (inv.durationSeconds || 0), 0);
+              return (
+                <button
+                  key={cat}
+                  onClick={() => setFilterCategory(cat)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    filterCategory === cat
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <span>{cat === 'ALL' ? 'All Activities' : categoryColors[cat as ActivityCategory]?.label || cat}</span>
+                  {catTotalSec > 0 && (
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${
+                      filterCategory === cat ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                    }`}>
+                      {formatSecondsToTime(catTotalSec)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
       <div className="space-y-4">
         {filteredIntervals.length === 0 ? (
@@ -632,7 +644,7 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-3 text-xs font-semibold text-slate-500 shrink-0">
-                    <span>{inv.durationMinutes} min{inv.durationMinutes > 1 ? 's' : ''}</span>
+                    <span>{inv.durationSeconds ? formatSecondsToTime(inv.durationSeconds) : `${inv.durationMinutes} min${inv.durationMinutes > 1 ? 's' : ''}`}</span>
                     {inv.clicks > 0 && (
                       <span className="flex items-center gap-1 text-slate-600">
                         <MousePointer className="w-3 h-3 text-slate-400" /> {inv.clicks}

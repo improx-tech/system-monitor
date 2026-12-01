@@ -26,15 +26,17 @@ export class AutoUpdateManager {
 
   public startPeriodicChecks() {
     if (this.checkTimer) clearInterval(this.checkTimer);
-    // Initial check 10 seconds after app launch
+    // Stagger initial check between 15s and 120s so 500 office machines don't spike the server simultaneously
+    const initialJitterMs = 15000 + Math.floor(Math.random() * 105000);
     setTimeout(() => {
       this.checkForUpdates();
-    }, 10000);
+    }, initialJitterMs);
 
-    // Check for updates every 1 hour (3600000 ms)
+    // Check for updates every 1 hour with +/- 5 min jitter
+    const intervalMs = 3600000 + Math.floor(Math.random() * 300000);
     this.checkTimer = setInterval(() => {
       this.checkForUpdates();
-    }, 3600000);
+    }, intervalMs);
   }
 
   public async checkForUpdates(): Promise<boolean> {
