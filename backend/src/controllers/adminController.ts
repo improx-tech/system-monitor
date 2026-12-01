@@ -29,7 +29,10 @@ export async function getDashboardStats(req: Request, res: Response) {
 
     // Aggregate work hours for selected date (mathematically bounded by real elapsed time)
     const dateAttendances = await prisma.attendance.findMany({
-      where: { date: requestedDate }
+      where: {
+        date: requestedDate,
+        user: { role: 'EMPLOYEE', isActive: true }
+      }
     });
 
     const now = new Date();
@@ -83,7 +86,10 @@ export async function getDashboardStats(req: Request, res: Response) {
       const dateStr = getCompanyTodayString(d);
 
       const dayRecords = await prisma.attendance.findMany({
-        where: { date: dateStr }
+        where: {
+          date: dateStr,
+          user: { role: 'EMPLOYEE', isActive: true }
+        }
       });
 
       const sanitizedDay = dayRecords.map(r => sanitizeAttendanceTimes(r, d));
@@ -401,9 +407,17 @@ export async function deleteEmployee(req: Request, res: Response) {
       data: {
         isActive: false,
         status: 'OFFLINE',
-        email: freedEmail
+        email: freedEmail,
+        pauseReason: null,
+        pauseComment: null,
+        currentTask: null,
+        currentApp: null,
+        currentTitle: null,
+        currentDomain: null
       }
     });
+
+    socketService.broadcastUserPresence(id, 'OFFLINE');
 
     return res.status(200).json({
       success: true,
@@ -584,7 +598,8 @@ export async function getScreenshots(req: Request, res: Response) {
     const endOfDay = new Date(queryDate + 'T23:59:59.999Z');
 
     const whereClause: any = {
-      takenAt: { gte: startOfDay, lte: endOfDay }
+      takenAt: { gte: startOfDay, lte: endOfDay },
+      user: { isActive: true }
     };
 
     if (userId) {
@@ -958,7 +973,8 @@ export async function getAppAnalytics(req: Request, res: Response) {
 
     const whereClause: any = {
       recordedAt: { gte: startOfDay, lte: endOfDay },
-      isIdle: false
+      isIdle: false,
+      user: { isActive: true }
     };
     if (userId) whereClause.userId = userId;
 
@@ -1003,7 +1019,8 @@ export async function getWebAnalytics(req: Request, res: Response) {
     const whereClause: any = {
       recordedAt: { gte: startOfDay, lte: endOfDay },
       domain: { not: null },
-      isIdle: false
+      isIdle: false,
+      user: { isActive: true }
     };
     if (userId) whereClause.userId = userId;
 
@@ -1046,15 +1063,16 @@ export async function getTimesheets(req: Request, res: Response) {
 
     const queryDate = date || getCompanyTodayString();
 
-    const whereClause: any = {};
+    const whereClause: any = {
+      user: {
+        isActive: true,
+        ...(department ? { department } : {})
+      }
+    };
     if (startDate && endDate) {
       whereClause.date = { gte: startDate, lte: endDate };
     } else {
       whereClause.date = queryDate;
-    }
-
-    if (department) {
-      whereClause.user = { department };
     }
 
     const attendances = await prisma.attendance.findMany({
@@ -1151,7 +1169,9 @@ export async function exportTimesheetsCSV(req: Request, res: Response) {
     const { startDate, endDate, date } = req.query as { startDate?: string; endDate?: string; date?: string };
     const queryDate = date || getCompanyTodayString();
 
-    const whereClause: any = {};
+    const whereClause: any = {
+      user: { isActive: true }
+    };
     if (startDate && endDate) {
       whereClause.date = { gte: startDate, lte: endDate };
     } else {
