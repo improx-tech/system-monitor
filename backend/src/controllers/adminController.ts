@@ -747,8 +747,8 @@ export function buildTimelineIntervals(
     const logDurSec = log.durationSeconds || 30;
     const logEndMs = logStartMs + logDurSec * 1000;
     const taskName = log.taskName || log.appName || 'Active Work';
-    const category = log.category || 'WORK';
     const isIdle = !!log.isIdle;
+    const category = isIdle ? 'IDLE' : (log.category || 'WORK');
 
     if (!currentGroup) {
       currentGroup = {
@@ -890,20 +890,54 @@ export function reconcileTimelineBreaks(
   asOf: Date = new Date(),
   userStatus?: string
 ) {
-  if (!attendance?.clockInAt || !sanitizedAtt || sanitizedAtt.combinedBreakSeconds <= 0) {
+  if (!attendance?.clockInAt || !sanitizedAtt || sanitizedAtt.combinedBreakSeconds < 0) {
     return intervals;
   }
 
+  const isBreakInterval = (inv: any) => Boolean(inv.isIdle || inv.category === 'IDLE');
+
   const loggedBreakSec = intervals
-    .filter((inv) => inv.isIdle)
+    .filter(isBreakInterval)
     .reduce((sum, inv) => sum + Math.max(0, Number(inv.durationSeconds) || 0), 0);
 
   let missingSec = Math.round(sanitizedAtt.combinedBreakSeconds) - Math.round(loggedBreakSec);
-  if (missingSec <= 0) {
+  if (missingSec === 0) {
     return intervals;
   }
 
   const clockInMs = new Date(attendance.clockInAt).getTime();
+
+  // If recorded break logs exceed clamped shift break time (e.g. legacy pre-clock-in logs), trim excess cleanly
+  if (missingSec < 0) {
+    let excessSec = -missingSec;
+    const adjusted = [...intervals];
+    const idleIndices = adjusted
+      .map((inv, idx) => ({ idx, preClockIn: new Date(inv.startTime).getTime() < clockInMs }))
+      .filter(({ idx }) => isBreakInterval(adjusted[idx]))
+      .sort((a, b) => (a.preClockIn === b.preClockIn ? b.idx - a.idx : a.preClockIn ? -1 : 1));
+
+    for (const { idx } of idleIndices) {
+      if (excessSec <= 0) break;
+      const curDur = Math.max(0, Number(adjusted[idx].durationSeconds) || 0);
+      const cut = Math.min(curDur, excessSec);
+      const nextDur = curDur - cut;
+      excessSec -= cut;
+      adjusted[idx] = {
+        ...adjusted[idx],
+        category: 'IDLE',
+        isIdle: true,
+        durationSeconds: nextDur,
+        durationMinutes: Math.round(nextDur / 60)
+      };
+    }
+
+    return adjusted.filter((inv) => !isBreakInterval(inv) || (inv.durationSeconds || 0) > 0);
+  }
+
+  if (sanitizedAtt.combinedBreakSeconds <= 0) {
+    return intervals;
+  }
+
   let shiftEndMs = attendance.clockOutAt ? new Date(attendance.clockOutAt).getTime() : asOf.getTime();
   if (!attendance.clockOutAt && attendance.date) {
     const bounds = getDayBounds(attendance.date);
@@ -978,7 +1012,7 @@ export function reconcileTimelineBreaks(
       endTime: endDate.toISOString(),
       timeRangeFormatted: formatTimeRange(startDate, endDate),
       taskName: isLiveTrailing ? 'Current Break / Away' : 'Away / Idle Break',
-      category: 'BREAK',
+      category: 'IDLE',
       isIdle: true,
       isOfflineTime: false,
       appName: isLiveTrailing ? 'Current Break' : 'Away / Inactivity Break',
@@ -1006,7 +1040,7 @@ export function reconcileTimelineBreaks(
       -1
     );
     const lastIdleIdx = reconciled.reduce(
-      (best, inv, idx) => (inv.isIdle ? idx : best),
+      (best, inv, idx) => (isBreakInterval(inv) ? idx : best),
       -1
     );
     const targetIdx = syntheticIdx !== -1 ? syntheticIdx : lastIdleIdx;
@@ -1016,6 +1050,8 @@ export function reconcileTimelineBreaks(
       const nextDuration = Math.max(0, (Number(target.durationSeconds) || 0) + missingSec);
       reconciled[targetIdx] = {
         ...target,
+        category: 'IDLE',
+        isIdle: true,
         durationSeconds: nextDuration,
         durationMinutes: Math.round(nextDuration / 60)
       };
@@ -1029,7 +1065,7 @@ export function reconcileTimelineBreaks(
         endTime: endDate.toISOString(),
         timeRangeFormatted: formatTimeRange(startDate, endDate),
         taskName: isOpenTodayShift ? 'Current Break / Away' : 'Away / Idle Break',
-        category: 'BREAK',
+        category: 'IDLE',
         isIdle: true,
         isOfflineTime: false,
         appName: isOpenTodayShift ? 'Current Break' : 'Away / Inactivity Break',
