@@ -613,8 +613,10 @@ function consolidateAgentFrontSessions(intervals) {
     const appName = inv.appName || '';
 
     const sTime = new Date(inv.startTime);
-    const eTime = inv.endTime ? new Date(inv.endTime) : new Date(sTime.getTime() + (inv.durationMinutes || 1) * 60000);
-    const mins = inv.durationMinutes || Math.max(1, Math.round((eTime - sTime) / 60000));
+    const eTime = inv.endTime ? new Date(inv.endTime) : new Date(sTime.getTime() + (inv.durationSeconds || (inv.durationMinutes || 0) * 60 || 30) * 1000);
+    const sec = typeof inv.durationSeconds === 'number'
+      ? inv.durationSeconds
+      : ((inv.durationMinutes || 0) * 60 || Math.max(0, Math.round((eTime - sTime) / 1000)));
 
     if (!current) {
       current = {
@@ -624,7 +626,7 @@ function consolidateAgentFrontSessions(intervals) {
         category: cat,
         isBreak,
         isMeeting,
-        totalMinutes: mins,
+        totalSeconds: sec,
         apps: appName ? [appName] : []
       };
     } else {
@@ -634,8 +636,16 @@ function consolidateAgentFrontSessions(intervals) {
       const isSameTask = current.taskName === taskName && current.category === cat;
 
       if (isContiguous && isSameTask) {
-        current.endTime = eTime;
-        current.totalMinutes += mins;
+        if (eTime.getTime() > prevEnd) {
+          current.endTime = eTime;
+        }
+        // Clip overlapping time so front breakdown never double counts
+        if (currStart < prevEnd) {
+          const addedSec = Math.max(0, Math.round((eTime.getTime() - prevEnd) / 1000));
+          current.totalSeconds += addedSec;
+        } else {
+          current.totalSeconds += sec;
+        }
         if (appName && !current.apps.includes(appName)) {
           current.apps.push(appName);
         }
@@ -648,7 +658,7 @@ function consolidateAgentFrontSessions(intervals) {
           category: cat,
           isBreak,
           isMeeting,
-          totalMinutes: mins,
+          totalSeconds: sec,
           apps: appName ? [appName] : []
         };
       }
@@ -657,6 +667,16 @@ function consolidateAgentFrontSessions(intervals) {
 
   if (current) sessions.push(current);
   return sessions;
+}
+
+function formatExactSessionDuration(totalSec) {
+  const s = Math.max(0, Math.round(totalSec || 0));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const remSec = s % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
+  return `${remSec}s`;
 }
 
 // Front Screen Activity Timeline Breakdown
@@ -672,7 +692,7 @@ async function loadFrontBreakdown() {
     const data = await ipcRenderer.invoke('get-my-timeline', todayStr);
     const intervals = data?.intervals || [];
 
-    const jsonKey = JSON.stringify((intervals || []).map(i => ({ id: i.id, s: i.startTime, e: i.endTime, t: i.taskName, c: i.category })));
+    const jsonKey = JSON.stringify((intervals || []).map(i => ({ id: i.id, s: i.startTime, e: i.endTime, d: i.durationSeconds, t: i.taskName, c: i.category })));
     if (jsonKey === lastFrontBreakdownJson && container.children.length > 0) {
       return; // Skip redraw to eliminate UI flickering when sessions are identical
     }
@@ -701,6 +721,7 @@ async function loadFrontBreakdown() {
           const badgeText = sess.isBreak ? '#92400e' : (sess.isMeeting ? '#0369a1' : '#166534');
           const badgeLabel = sess.isBreak ? '☕ Break' : (sess.isMeeting ? '💬 Meeting' : '💼 Work');
           const appsStr = sess.apps.length > 0 ? sess.apps.join(', ') : '';
+          const durLabel = formatExactSessionDuration(sess.totalSeconds);
 
           return `
             <div style="display: flex; align-items: center; justify-content: space-between; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
@@ -710,7 +731,7 @@ async function loadFrontBreakdown() {
                 <span style="background: ${badgeBg}; color: ${badgeText}; font-size: 10px; font-weight: 800; padding: 3px 9px; border-radius: 6px;">${badgeLabel}</span>
               </div>
               <div style="display: flex; align-items: center; gap: 10px;">
-                <span style="font-size: 13px; font-weight: 800; color: #0284c7;">${sess.totalMinutes}m</span>
+                <span style="font-size: 13px; font-weight: 800; color: #0284c7;">${durLabel}</span>
                 ${appsStr ? `<span style="font-size: 11px; font-weight: 600; color: #64748b; background: #f1f5f9; padding: 3px 8px; border-radius: 6px;">${appsStr}</span>` : ''}
               </div>
             </div>

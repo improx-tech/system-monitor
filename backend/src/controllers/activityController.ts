@@ -98,33 +98,74 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       .filter((d): d is Date => d !== null && !isNaN(d.getTime()));
 
     let filteredActivities = activities;
+    let existingBreakLogs: Array<{ recordedAt: Date; durationSeconds: number }> = [];
 
     if (timestamps.length > 0) {
       const minTime = new Date(Math.min(...timestamps.map(d => d.getTime())));
       const maxTime = new Date(Math.max(...timestamps.map(d => d.getTime())));
+      const breakSearchStart = new Date(minTime.getTime() - 12 * 60 * 60 * 1000);
 
-      const existingLogs = await prisma.activityLog.findMany({
-        where: {
-          userId,
-          recordedAt: {
-            gte: minTime,
-            lte: maxTime
-          }
-        },
-        select: { recordedAt: true }
-      });
+      const [existingLogs, recentBreaks] = await Promise.all([
+        prisma.activityLog.findMany({
+          where: {
+            userId,
+            recordedAt: {
+              gte: minTime,
+              lte: maxTime
+            }
+          },
+          select: { recordedAt: true }
+        }),
+        prisma.activityLog.findMany({
+          where: {
+            userId,
+            recordedAt: {
+              gte: breakSearchStart,
+              lte: new Date(maxTime.getTime() + 60000)
+            },
+            durationSeconds: { gt: 60 },
+            OR: [
+              { isIdle: true },
+              { appName: 'Break' }
+            ]
+          },
+          select: { recordedAt: true, durationSeconds: true }
+        })
+      ]);
+
+      existingBreakLogs = recentBreaks;
 
       const existingSet = new Set(existingLogs.map(l => l.recordedAt.getTime()));
       const seenInBatch = new Set<number>();
+      const seenBreakWindows: Array<{ start: number; end: number }> = recentBreaks.map(b => ({
+        start: b.recordedAt.getTime(),
+        end: b.recordedAt.getTime() + (b.durationSeconds || 0) * 1000
+      }));
 
       filteredActivities = activities.filter(item => {
-        // Never filter out Break or Sleep records (they represent elapsed gap time)
-        const isBreakRecord = item.appName === 'Break' || (item.category === 'IDLE' && (item.durationSeconds || 0) > 60);
-        if (isBreakRecord) return true;
-
         if (!item.recordedAt) return true;
         const timeMs = new Date(item.recordedAt).getTime();
         if (isNaN(timeMs)) return true;
+
+        const dur = item.durationSeconds || 30;
+        const isLargeBreak = (item.appName === 'Break' || item.category === 'IDLE' || !!item.isIdle) && dur > 60;
+
+        if (isLargeBreak) {
+          const itemEnd = timeMs + dur * 1000;
+          // Reject duplicate/overlapping break records (e.g. resume + unlock-screen or offline retry)
+          const overlapsExisting = seenBreakWindows.some(w => {
+            if (Math.abs(w.start - timeMs) <= 60000) return true;
+            const overlapMs = Math.min(w.end, itemEnd) - Math.max(w.start, timeMs);
+            const minLenMs = Math.min(w.end - w.start, dur * 1000);
+            return overlapMs > 30000 && minLenMs > 0 && (overlapMs / minLenMs) >= 0.4;
+          });
+          if (overlapsExisting) {
+            return false;
+          }
+          seenBreakWindows.push({ start: timeMs, end: itemEnd });
+          return true;
+        }
+
         if (existingSet.has(timeMs) || seenInBatch.has(timeMs)) {
           return false;
         }
@@ -150,7 +191,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
         combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
         totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-        latestVersion: '1.0.3',
+        latestVersion: '1.0.4',
         updateUrl: '/updates/latest.yml'
       });
     }
@@ -234,29 +275,39 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       const incomingBatchDuration = filteredActivities.reduce((sum, a) => sum + (a.durationSeconds || 30), 0);
       const unrecordedGap = gapTotalSec - incomingBatchDuration;
 
-      // If gap exceeds 90s (laptop lid closed, screen locked, or PC shut down during lunch/break)
+      // If gap exceeds 60s (laptop lid closed, screen locked, or PC shut down during lunch/break)
       if (unrecordedGap >= 60) {
-        if (!dateGroups[todayCompany]) {
-          dateGroups[todayCompany] = { active: 0, idle: 0, pause: 0, minTime: userRecord.lastActiveAt };
-        }
-        dateGroups[todayCompany].idle += unrecordedGap;
-
-        createRecords.push({
-          userId,
-          appName: 'Break',
-          processName: 'System Inactive / Away',
-          windowTitle: 'Away / Inactivity Break',
-          domain: null,
-          url: null,
-          taskName: 'Away / Idle Break',
-          comment: 'Away / Inactivity Break',
-          category: 'IDLE',
-          durationSeconds: unrecordedGap,
-          mouseClicks: 0,
-          keystrokes: 0,
-          isIdle: true,
-          recordedAt: new Date(effectiveStartMs + 1000)
+        const gapEndMs = effectiveStartMs + unrecordedGap * 1000;
+        const alreadyCoveredByBreak = existingBreakLogs.some(b => {
+          const bStart = b.recordedAt.getTime();
+          const bEnd = bStart + (b.durationSeconds || 0) * 1000;
+          const overlapMs = Math.min(bEnd, gapEndMs) - Math.max(bStart, effectiveStartMs);
+          return overlapMs >= 30000;
         });
+
+        if (!alreadyCoveredByBreak) {
+          if (!dateGroups[todayCompany]) {
+            dateGroups[todayCompany] = { active: 0, idle: 0, pause: 0, minTime: userRecord.lastActiveAt };
+          }
+          dateGroups[todayCompany].idle += unrecordedGap;
+
+          createRecords.push({
+            userId,
+            appName: 'Break',
+            processName: 'System Inactive / Away',
+            windowTitle: 'Away / Inactivity Break',
+            domain: null,
+            url: null,
+            taskName: 'Away / Idle Break',
+            comment: 'Away / Inactivity Break',
+            category: 'IDLE',
+            durationSeconds: unrecordedGap,
+            mouseClicks: 0,
+            keystrokes: 0,
+            isIdle: true,
+            recordedAt: new Date(effectiveStartMs + 1000)
+          });
+        }
       }
     }
 
@@ -266,75 +317,82 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
 
     let updatedTodaySanitized: any = null;
 
-    // Update Attendance per date accurately and clamp against physical wall-clock elapsed time
+    // Update Attendance per date inside an atomic transaction to avoid concurrent overwrite races
     for (const [dateKey, stats] of Object.entries(dateGroups)) {
-      let existingAtt = await prisma.attendance.findUnique({
-        where: { userId_date: { userId, date: dateKey } }
-      });
+      await prisma.$transaction(async (tx) => {
+        const existingAtt = await tx.attendance.findUnique({
+          where: { userId_date: { userId, date: dateKey } }
+        });
 
-      if (!existingAtt) {
-        const sanitized = sanitizeAttendanceTimes({
-          date: dateKey,
-          clockInAt: stats.minTime,
-          clockOutAt: isCatchUp ? now : null,
-          totalActiveSeconds: stats.active,
-          totalIdleSeconds: stats.idle,
-          manualPauseSeconds: stats.pause
-        }, now);
+        if (!existingAtt) {
+          const firstSampleLeadMs = !isCatchUp
+            ? Math.min(60000, Math.max(0, (stats.active + stats.idle + stats.pause) * 1000))
+            : 0;
+          const effectiveClockIn = new Date(stats.minTime.getTime() - firstSampleLeadMs);
 
-        if (dateKey === todayCompany) {
-          updatedTodaySanitized = sanitized;
-        }
-
-        await prisma.attendance.create({
-          data: {
-            userId,
+          const sanitized = sanitizeAttendanceTimes({
             date: dateKey,
-            clockInAt: stats.minTime,
+            clockInAt: effectiveClockIn,
             clockOutAt: isCatchUp ? now : null,
-            totalActiveSeconds: sanitized.totalActiveSeconds,
-            totalIdleSeconds: sanitized.totalIdleSeconds,
-            manualPauseSeconds: sanitized.manualPauseSeconds,
-            totalWorkSeconds: sanitized.totalWorkSeconds,
-            status: 'PRESENT',
-            pauseReason: isPaused ? (pauseReason || 'Break') : null
+            totalActiveSeconds: stats.active,
+            totalIdleSeconds: stats.idle,
+            manualPauseSeconds: stats.pause
+          }, now);
+
+          if (dateKey === todayCompany) {
+            updatedTodaySanitized = sanitized;
           }
-        });
-      } else {
-        // If employee is actively working live today, resume/reopen the shift if previously clocked out
-        const todayStr = getCompanyTodayString(now);
-        const shouldReopenShift = !isCatchUp && (dateKey === todayStr);
 
-        const rawActive = (existingAtt.totalActiveSeconds || 0) + stats.active;
-        const rawIdle = (existingAtt.totalIdleSeconds || 0) + stats.idle;
-        const rawPause = ((existingAtt as any).manualPauseSeconds || 0) + stats.pause;
+          await tx.attendance.create({
+            data: {
+              userId,
+              date: dateKey,
+              clockInAt: effectiveClockIn,
+              clockOutAt: isCatchUp ? now : null,
+              totalActiveSeconds: sanitized.totalActiveSeconds,
+              totalIdleSeconds: sanitized.totalIdleSeconds,
+              manualPauseSeconds: sanitized.manualPauseSeconds,
+              totalWorkSeconds: sanitized.totalWorkSeconds,
+              status: 'PRESENT',
+              pauseReason: isPaused ? (pauseReason || 'Break') : null
+            }
+          });
+        } else {
+          // If employee is actively working live today, resume/reopen the shift if previously clocked out
+          const todayStr = getCompanyTodayString(now);
+          const shouldReopenShift = !isCatchUp && (dateKey === todayStr);
 
-        // If reopening shift, pass clockOutAt as null so physical time bounding calculations include current wall-clock
-        const sanitized = sanitizeAttendanceTimes({
-          date: dateKey,
-          clockInAt: existingAtt.clockInAt,
-          clockOutAt: shouldReopenShift ? null : existingAtt.clockOutAt,
-          totalActiveSeconds: rawActive,
-          totalIdleSeconds: rawIdle,
-          manualPauseSeconds: rawPause
-        }, now);
+          const rawActive = (existingAtt.totalActiveSeconds || 0) + stats.active;
+          const rawIdle = (existingAtt.totalIdleSeconds || 0) + stats.idle;
+          const rawPause = ((existingAtt as any).manualPauseSeconds || 0) + stats.pause;
 
-        if (dateKey === todayCompany) {
-          updatedTodaySanitized = sanitized;
+          // If reopening shift, pass clockOutAt as null so physical time bounding calculations include current wall-clock
+          const sanitized = sanitizeAttendanceTimes({
+            date: dateKey,
+            clockInAt: existingAtt.clockInAt,
+            clockOutAt: shouldReopenShift ? null : existingAtt.clockOutAt,
+            totalActiveSeconds: rawActive,
+            totalIdleSeconds: rawIdle,
+            manualPauseSeconds: rawPause
+          }, now);
+
+          if (dateKey === todayCompany) {
+            updatedTodaySanitized = sanitized;
+          }
+
+          await tx.attendance.update({
+            where: { id: existingAtt.id },
+            data: {
+              totalActiveSeconds: sanitized.totalActiveSeconds,
+              totalIdleSeconds: sanitized.totalIdleSeconds,
+              manualPauseSeconds: sanitized.manualPauseSeconds,
+              totalWorkSeconds: sanitized.totalWorkSeconds,
+              ...(shouldReopenShift ? { clockOutAt: null } : {}),
+              ...(isCatchUp ? {} : { pauseReason: isPaused ? (pauseReason || 'Break') : null })
+            }
+          });
         }
-
-        await prisma.attendance.update({
-          where: { id: existingAtt.id },
-          data: {
-            totalActiveSeconds: sanitized.totalActiveSeconds,
-            totalIdleSeconds: sanitized.totalIdleSeconds,
-            manualPauseSeconds: sanitized.manualPauseSeconds,
-            totalWorkSeconds: sanitized.totalWorkSeconds,
-            ...(shouldReopenShift ? { clockOutAt: null } : {}),
-            ...(isCatchUp ? {} : { pauseReason: isPaused ? (pauseReason || 'Break') : null })
-          }
-        });
-      }
+      });
     }
 
     // Only update Live status if this is NOT a historical catch-up batch
@@ -414,7 +472,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
       combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
       totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-      latestVersion: '1.0.3',
+      latestVersion: '1.0.4',
       updateUrl: '/updates/latest.yml'
     });
   } catch (error: any) {

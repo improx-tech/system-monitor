@@ -75,7 +75,10 @@ class AgentApplication {
           this.refreshTodayAttendance();
         }
         if (data.screenshotInterval) this.screenshotIntervalMinutes = data.screenshotInterval;
-        if (data.idleThreshold) this.idleThresholdMinutes = data.idleThreshold;
+        if (data.idleThreshold) {
+          this.idleThresholdMinutes = data.idleThreshold;
+          this.tracker.setIdleThreshold(this.idleThresholdMinutes);
+        }
       }
     } catch (e) {}
   }
@@ -159,35 +162,42 @@ class AgentApplication {
 
     powerMonitor.on('resume', async () => {
       console.log('⏰ System woke up from sleep -> Resuming tracking.');
-      if (this.isTracking) {
-        if (this.sleepStartTime > 0) {
-          const sleepDurationSeconds = Math.round((Date.now() - this.sleepStartTime) / 1000);
-          if (sleepDurationSeconds >= 60) {
-            console.log(`☕ Crediting ${sleepDurationSeconds}s sleep break on resume.`);
-            await this.recordBreakTime(sleepDurationSeconds, 'Laptop Sleep Break', new Date(this.sleepStartTime));
-          }
-        }
-        this.sleepStartTime = 0;
-        this.resumeTracking();
-        await this.refreshTodayAttendance();
-      }
+      await this.handleWakeOrUnlock('Laptop Sleep Break');
     });
 
     powerMonitor.on('unlock-screen', async () => {
       console.log('🔓 Screen unlocked -> Resuming tracking.');
-      if (this.isTracking) {
-        if (this.sleepStartTime > 0) {
-          const lockDurationSeconds = Math.round((Date.now() - this.sleepStartTime) / 1000);
-          if (lockDurationSeconds >= 60) {
-            console.log(`☕ Crediting ${lockDurationSeconds}s lock screen break on unlock.`);
-            await this.recordBreakTime(lockDurationSeconds, 'Screen Lock Break', new Date(this.sleepStartTime));
-          }
-        }
-        this.sleepStartTime = 0;
-        this.resumeTracking();
-        await this.refreshTodayAttendance();
-      }
+      await this.handleWakeOrUnlock('Screen Lock Break');
     });
+  }
+
+  private lastSleepBreakRecordedAt = 0;
+
+  private async handleWakeOrUnlock(reason: string) {
+    if (!this.isTracking) return;
+
+    // Atomically claim & clear sleepStartTime BEFORE any await so simultaneous resume + unlock-screen never double-credit
+    const sleepStart = this.sleepStartTime;
+    this.sleepStartTime = 0;
+    this.lastTickTimestamp = Date.now();
+
+    if (sleepStart > 0) {
+      const durationSeconds = Math.round((Date.now() - sleepStart) / 1000);
+      if (durationSeconds >= 60) {
+        this.lastSleepBreakRecordedAt = Date.now();
+        console.log(`☕ Crediting ${durationSeconds}s ${reason} on wake/unlock.`);
+        await this.recordBreakTime(durationSeconds, reason, new Date(sleepStart));
+      }
+    }
+
+    // Only auto-resume if paused by sleep/lock (keep explicit manual Lunch/Tea break paused if user clicked it before locking)
+    const isAutoSleepPause =
+      this.pauseReason.includes('Sleep') ||
+      this.pauseReason.includes('Screen Lock');
+    if (this.isPaused && isAutoSleepPause) {
+      this.resumeTracking();
+    }
+    await this.refreshTodayAttendance();
   }
 
   private showAndFocusWindow() {
@@ -402,6 +412,7 @@ class AgentApplication {
     this.isPaused = false;
     this.pauseReason = '';
     this.pauseComment = '';
+    this.lastTickTimestamp = Date.now();
     this.updateTrayMenu();
     this.notifyUIState();
     this.sendResumeBeacon().catch(() => {});
@@ -722,10 +733,13 @@ class AgentApplication {
     this.lastTickTimestamp = now;
 
     // Detect if system slept or froze between ticks (>90s gap, e.g. laptop closed)
-    if (elapsedSinceLastTick > (this.sampleDurationSeconds * 1000 + 70000) && !this.isPaused) {
+    // Skip if wake/unlock handler already credited the sleep break within the last 60s
+    const recentlyHandledWake = (now - this.lastSleepBreakRecordedAt) < 60000;
+    if (elapsedSinceLastTick > (this.sampleDurationSeconds * 1000 + 70000) && !this.isPaused && !recentlyHandledWake) {
       const sleepGapSeconds = Math.round((elapsedSinceLastTick - this.sampleDurationSeconds * 1000) / 1000);
       if (sleepGapSeconds >= 60) {
         const gapStartTime = new Date(now - elapsedSinceLastTick);
+        this.lastSleepBreakRecordedAt = Date.now();
         console.log(`⏳ Detected ${sleepGapSeconds}s gap between ticks (laptop was asleep). Crediting as break.`);
         await this.recordBreakTime(sleepGapSeconds, 'Laptop Sleep / Inactive Break', gapStartTime);
         this.lastTickTimestamp = Date.now();

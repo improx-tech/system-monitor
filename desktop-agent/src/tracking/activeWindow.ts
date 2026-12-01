@@ -211,7 +211,7 @@ export class NativeTrackerSupervisor {
       return this.getMacSample();
     }
 
-    const metrics = this.inputTracker.getAndResetMetrics(20);
+    const metrics = this.inputTracker.getAndResetMetrics(30);
     const idleSeconds = powerMonitor ? powerMonitor.getSystemIdleTime() : 0;
     const fg = getForegroundWindowInfo();
     const isLockScreen = fg.processName.toLowerCase() === 'lockapp.exe' || 

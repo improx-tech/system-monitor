@@ -3,7 +3,11 @@ import { socketService } from './socketService';
 import { sanitizeAttendanceTimes, getCompanyTodayString } from '../utils/timeZone';
 
 export function startHeartbeatSupervisor() {
+  let isRunning = false;
+
   setInterval(async () => {
+    if (isRunning) return;
+    isRunning = true;
     try {
       const now = new Date();
       const todayStr = getCompanyTodayString(now);
@@ -92,23 +96,24 @@ export function startHeartbeatSupervisor() {
         select: { id: true, name: true, lastActiveAt: true }
       });
 
-      for (const user of inactiveUsers) {
-        // Transition active shift user to PAUSED (Break)
-        await prisma.user.update({
-          where: { id: user.id },
+      if (inactiveUsers.length > 0) {
+        const inactiveIds = inactiveUsers.map(u => u.id);
+        await prisma.user.updateMany({
+          where: { id: { in: inactiveIds } },
           data: {
             status: 'PAUSED',
             pauseReason: 'Laptop Sleep / Screen Locked'
           }
         });
 
-        socketService.broadcastLiveActivity(user.id, {
-          status: 'PAUSED',
-          pauseReason: 'Laptop Sleep / Screen Locked',
-          lastActiveAt: user.lastActiveAt || now
-        });
-
-        console.log(`🟡 [Heartbeat] Employee laptop asleep/inactive -> marked PAUSED on Break: ${user.name}`);
+        for (const user of inactiveUsers) {
+          socketService.broadcastLiveActivity(user.id, {
+            status: 'PAUSED',
+            pauseReason: 'Laptop Sleep / Screen Locked',
+            lastActiveAt: user.lastActiveAt || now
+          });
+          console.log(`🟡 [Heartbeat] Employee laptop asleep/inactive -> marked PAUSED on Break: ${user.name}`);
+        }
       }
 
       // 2. Broadcast live status for paused users with open shift & auto-clockout if inactive > 4 hours
@@ -146,16 +151,13 @@ export function startHeartbeatSupervisor() {
             console.log(`⏰ [Heartbeat] Employee inactive > 4 hours -> Clocked out: ${user.name}`);
           } else {
             // Live broadcast for WebSocket UI without corrupting/double-incrementing DB records
-            const sleepGapSec = user.lastActiveAt && (now.getTime() - user.lastActiveAt.getTime() > 40000)
-              ? Math.floor((now.getTime() - user.lastActiveAt.getTime()) / 1000)
-              : 0;
-
             const sanitized = sanitizeAttendanceTimes({
+              date: openAtt.date,
               clockInAt: openAtt.clockInAt,
               clockOutAt: openAtt.clockOutAt,
               totalActiveSeconds: openAtt.totalActiveSeconds,
               totalIdleSeconds: openAtt.totalIdleSeconds,
-              manualPauseSeconds: (openAtt.manualPauseSeconds || 0) + sleepGapSec
+              manualPauseSeconds: openAtt.manualPauseSeconds || 0
             }, now);
 
             socketService.broadcastLiveActivity(user.id, {
@@ -169,6 +171,8 @@ export function startHeartbeatSupervisor() {
       }
     } catch (e) {
       // Ignore heartbeat errors
+    } finally {
+      isRunning = false;
     }
   }, 15000);
 }

@@ -127,6 +127,7 @@ if (fs.existsSync(frontendDistPath)) {
 socketService.initialize(server, config.corsOrigin);
 
 import { purgeOldBackups } from './scripts/purgeOldBackups';
+import { purgeExpiredData } from './scripts/purgeExpiredData';
 
 // Start server
 server.listen(config.port, async () => {
@@ -140,9 +141,13 @@ server.listen(config.port, async () => {
   await seedInitialAdmin();
   startHeartbeatSupervisor();
 
-  // Run 60-day backup archival purge on startup & every 24 hours
+  // Run 60-day backup & retention purge on startup & every 24 hours
   purgeOldBackups();
-  setInterval(purgeOldBackups, 24 * 60 * 60 * 1000);
+  purgeExpiredData();
+  setInterval(() => {
+    purgeOldBackups();
+    purgeExpiredData();
+  }, 24 * 60 * 60 * 1000);
 });
 
 export { app, server };

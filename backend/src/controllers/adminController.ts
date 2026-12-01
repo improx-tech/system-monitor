@@ -709,53 +709,76 @@ export function buildTimelineIntervals(
   let currentGroup: any = null;
 
   for (const log of sortedLogs) {
-    const logTime = new Date(log.recordedAt).getTime();
+    const logStartMs = new Date(log.recordedAt).getTime();
+    const logDurSec = log.durationSeconds || 30;
+    const logEndMs = logStartMs + logDurSec * 1000;
     const taskName = log.taskName || log.appName || 'Active Work';
     const category = log.category || 'WORK';
     const isIdle = !!log.isIdle;
 
     if (!currentGroup) {
       currentGroup = {
-        startTime: new Date(log.recordedAt),
-        endTime: new Date(logTime + (log.durationSeconds || 20) * 1000),
+        startTime: new Date(logStartMs),
+        endTime: new Date(logEndMs),
         taskName,
         category,
         isIdle,
         appName: log.appName,
         windowTitle: log.windowTitle,
         comment: log.comment,
-        durationSeconds: log.durationSeconds || 20,
+        durationSeconds: logDurSec,
         clicks: log.mouseClicks || 0,
         keystrokes: log.keystrokes || 0,
         logIds: [log.id]
       };
     } else {
-      const timeDiffSec = (logTime - currentGroup.endTime.getTime()) / 1000;
-      const isSameBlock =
-        currentGroup.taskName === taskName &&
-        currentGroup.category === category &&
-        currentGroup.isIdle === isIdle &&
-        timeDiffSec <= 90;
+      const prevEndMs = currentGroup.endTime.getTime();
+      const timeDiffSec = (logStartMs - prevEndMs) / 1000;
+      const overlapsPrev = logStartMs < prevEndMs;
+      const bothIdleBreak = currentGroup.isIdle && isIdle;
 
-      if (isSameBlock) {
-        currentGroup.endTime = new Date(logTime + (log.durationSeconds || 20) * 1000);
-        currentGroup.durationSeconds += log.durationSeconds || 20;
-        currentGroup.clicks += log.mouseClicks || 0;
-        currentGroup.keystrokes += log.keystrokes || 0;
+      // Merge contiguous same-task blocks, OR overlapping/adjacent break blocks (e.g. sleep + lock)
+      const shouldMerge =
+        (bothIdleBreak && timeDiffSec <= 90) ||
+        (currentGroup.taskName === taskName &&
+          currentGroup.category === category &&
+          currentGroup.isIdle === isIdle &&
+          timeDiffSec <= 90);
+
+      if (shouldMerge) {
+        // Clip any overlapping portion so duplicate/overlapping break or retry logs never double-count
+        const nonOverlapStartMs = Math.max(logStartMs, prevEndMs);
+        const addedSec = Math.max(0, Math.round((logEndMs - nonOverlapStartMs) / 1000));
+
+        if (logEndMs > prevEndMs) {
+          currentGroup.endTime = new Date(logEndMs);
+        }
+        currentGroup.durationSeconds += addedSec;
+        if (addedSec > 0 || !bothIdleBreak) {
+          currentGroup.clicks += log.mouseClicks || 0;
+          currentGroup.keystrokes += log.keystrokes || 0;
+        }
         currentGroup.logIds.push(log.id);
         if (log.comment) currentGroup.comment = log.comment;
       } else {
+        // If a new non-matching interval overlaps an already-accounted window, clip its start
+        const clippedStartMs = overlapsPrev ? prevEndMs : logStartMs;
+        const clippedDurSec = Math.max(0, Math.round((logEndMs - clippedStartMs) / 1000));
+        if (clippedDurSec <= 0) {
+          continue;
+        }
+
         intervals.push(currentGroup);
         currentGroup = {
-          startTime: new Date(log.recordedAt),
-          endTime: new Date(logTime + (log.durationSeconds || 20) * 1000),
+          startTime: new Date(clippedStartMs),
+          endTime: new Date(logEndMs),
           taskName,
           category,
           isIdle,
           appName: log.appName,
           windowTitle: log.windowTitle,
           comment: log.comment,
-          durationSeconds: log.durationSeconds || 20,
+          durationSeconds: clippedDurSec,
           clicks: log.mouseClicks || 0,
           keystrokes: log.keystrokes || 0,
           logIds: [log.id]
@@ -832,7 +855,7 @@ export function buildTimelineIntervals(
       appName: inv.appName,
       windowTitle: inv.windowTitle,
       comment: inv.comment,
-      durationMinutes: Math.max(1, Math.round(inv.durationSeconds / 60)),
+      durationMinutes: Math.round(inv.durationSeconds / 60),
       durationSeconds: inv.durationSeconds,
       clicks: inv.clicks,
       keystrokes: inv.keystrokes,
