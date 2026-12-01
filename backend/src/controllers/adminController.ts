@@ -711,6 +711,25 @@ export async function exportScreenshotsZip(req: Request, res: Response) {
   }
 }
 
+function formatTimeRange(start: Date, end: Date): string {
+  try {
+    const fmt = (d: Date) =>
+      d.toLocaleTimeString('en-US', {
+        timeZone: 'Asia/Kolkata',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
+      }).toLowerCase();
+    return `${fmt(start)} - ${fmt(end)}`;
+  } catch (e) {
+    let h = start.getHours();
+    const m = start.getMinutes().toString().padStart(2, '0');
+    const ampm = h >= 12 ? 'pm' : 'am';
+    h = h % 12 || 12;
+    return `${h}:${m}${ampm} - ${end.getHours() % 12 || 12}:${end.getMinutes().toString().padStart(2, '0')}`;
+  }
+}
+
 // Helper to construct granular timeline intervals with attached screenshots
 export function buildTimelineIntervals(
   logs: any[],
@@ -827,26 +846,6 @@ export function buildTimelineIntervals(
 
   intervals.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
-  const formatTimeRange = (start: Date, end: Date) => {
-    try {
-      const fmt = (d: Date) => {
-        return d.toLocaleTimeString('en-US', {
-          timeZone: 'Asia/Kolkata',
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true
-        }).toLowerCase();
-      };
-      return `${fmt(start)} - ${fmt(end)}`;
-    } catch (e) {
-      let h = start.getHours();
-      const m = start.getMinutes().toString().padStart(2, '0');
-      const ampm = h >= 12 ? 'pm' : 'am';
-      h = h % 12 || 12;
-      return `${h}:${m}${ampm} - ${end.getHours() % 12 || 12}:${end.getMinutes().toString().padStart(2, '0')}`;
-    }
-  };
-
   return intervals.map((inv) => {
     const invStartMs = inv.startTime.getTime() - 45000;
     const invEndMs = inv.endTime.getTime() + 45000;
@@ -878,6 +877,176 @@ export function buildTimelineIntervals(
       hasScreenshot: matchedScreens.length > 0
     };
   });
+}
+
+/**
+ * Reconciles timeline intervals against attendance break totals so the Break tab sum
+ * matches the sanitized Break / Idle KPI, surfacing unrecorded sleep/away gaps and live ongoing breaks.
+ */
+export function reconcileTimelineBreaks(
+  intervals: any[],
+  attendance: { date?: string; clockInAt?: Date | string | null; clockOutAt?: Date | string | null } | null | undefined,
+  sanitizedAtt: { combinedBreakSeconds: number } | null | undefined,
+  asOf: Date = new Date(),
+  userStatus?: string
+) {
+  if (!attendance?.clockInAt || !sanitizedAtt || sanitizedAtt.combinedBreakSeconds <= 0) {
+    return intervals;
+  }
+
+  const loggedBreakSec = intervals
+    .filter((inv) => inv.isIdle)
+    .reduce((sum, inv) => sum + Math.max(0, Number(inv.durationSeconds) || 0), 0);
+
+  let missingSec = Math.round(sanitizedAtt.combinedBreakSeconds) - Math.round(loggedBreakSec);
+  if (missingSec <= 0) {
+    return intervals;
+  }
+
+  const clockInMs = new Date(attendance.clockInAt).getTime();
+  let shiftEndMs = attendance.clockOutAt ? new Date(attendance.clockOutAt).getTime() : asOf.getTime();
+  if (!attendance.clockOutAt && attendance.date) {
+    const bounds = getDayBounds(attendance.date);
+    if (bounds.endOfDay.getTime() < shiftEndMs) {
+      shiftEndMs = bounds.endOfDay.getTime();
+    }
+  }
+  if (shiftEndMs <= clockInMs) {
+    return intervals;
+  }
+
+  const isOpenTodayShift =
+    !attendance.clockOutAt && (!attendance.date || attendance.date === getCompanyTodayString(asOf));
+
+  const sorted = [...intervals].sort(
+    (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+  );
+
+  type GapSlot = { kind: 'leading' | 'interior' | 'trailing'; startMs: number; endMs: number; gapSec: number };
+  const gaps: GapSlot[] = [];
+  let coveredEndMs = clockInMs;
+
+  for (const inv of sorted) {
+    const invStartMs = new Date(inv.startTime).getTime();
+    const invEndMs = new Date(inv.endTime).getTime();
+    if (invStartMs > coveredEndMs) {
+      const gStart = Math.max(coveredEndMs, clockInMs);
+      const gEnd = Math.min(invStartMs, shiftEndMs);
+      const gSec = Math.floor((gEnd - gStart) / 1000);
+      if (gSec > 0) {
+        gaps.push({
+          kind: gStart === clockInMs ? 'leading' : 'interior',
+          startMs: gStart,
+          endMs: gEnd,
+          gapSec: gSec
+        });
+      }
+    }
+    coveredEndMs = Math.max(coveredEndMs, Math.min(invEndMs, shiftEndMs));
+  }
+
+  if (shiftEndMs > coveredEndMs) {
+    const gSec = Math.floor((shiftEndMs - coveredEndMs) / 1000);
+    if (gSec > 0) {
+      gaps.push({
+        kind: 'trailing',
+        startMs: coveredEndMs,
+        endMs: shiftEndMs,
+        gapSec: gSec
+      });
+    }
+  }
+
+  const reconciled = [...sorted];
+  const syntheticIds = new Set<string>();
+  const gapsBySize = [...gaps].sort((a, b) => b.gapSec - a.gapSec);
+
+  for (const g of gapsBySize) {
+    if (missingSec < 10 || g.gapSec < 10) break;
+    const allocSec = Math.min(missingSec, g.gapSec);
+    if (allocSec < 10) break;
+
+    const isLiveTrailing = g.kind === 'trailing' && isOpenTodayShift;
+    const startDate = new Date(g.startMs);
+    const endDate = new Date(g.startMs + allocSec * 1000);
+    const id = `reconciled-break-${g.startMs}`;
+    syntheticIds.add(id);
+
+    reconciled.push({
+      id,
+      startTime: startDate.toISOString(),
+      endTime: endDate.toISOString(),
+      timeRangeFormatted: formatTimeRange(startDate, endDate),
+      taskName: isLiveTrailing ? 'Current Break / Away' : 'Away / Idle Break',
+      category: 'BREAK',
+      isIdle: true,
+      isOfflineTime: false,
+      appName: isLiveTrailing ? 'Current Break' : 'Away / Inactivity Break',
+      windowTitle: null,
+      comment: isLiveTrailing
+        ? (userStatus === 'PAUSED'
+            ? 'Employee is currently on a manual break'
+            : 'Active shift — currently away / offline')
+        : 'Active Window: Screen Off / Inactivity / Offline Break',
+      durationMinutes: Math.round(allocSec / 60),
+      durationSeconds: allocSec,
+      clicks: 0,
+      keystrokes: 0,
+      screenshots: [],
+      hasScreenshot: false
+    });
+
+    missingSec -= allocSec;
+  }
+
+  // Absorb any remaining small rounding/batch-boundary difference so Break tab sum === Break/Idle KPI
+  if (missingSec > 0) {
+    const syntheticIdx = reconciled.reduce(
+      (best, inv, idx) => (syntheticIds.has(inv.id) ? idx : best),
+      -1
+    );
+    const lastIdleIdx = reconciled.reduce(
+      (best, inv, idx) => (inv.isIdle ? idx : best),
+      -1
+    );
+    const targetIdx = syntheticIdx !== -1 ? syntheticIdx : lastIdleIdx;
+
+    if (targetIdx !== -1) {
+      const target = reconciled[targetIdx];
+      const nextDuration = Math.max(0, (Number(target.durationSeconds) || 0) + missingSec);
+      reconciled[targetIdx] = {
+        ...target,
+        durationSeconds: nextDuration,
+        durationMinutes: Math.round(nextDuration / 60)
+      };
+    } else {
+      const startMs = Math.max(clockInMs, shiftEndMs - missingSec * 1000);
+      const startDate = new Date(startMs);
+      const endDate = new Date(shiftEndMs);
+      reconciled.push({
+        id: `reconciled-break-${startMs}`,
+        startTime: startDate.toISOString(),
+        endTime: endDate.toISOString(),
+        timeRangeFormatted: formatTimeRange(startDate, endDate),
+        taskName: isOpenTodayShift ? 'Current Break / Away' : 'Away / Idle Break',
+        category: 'BREAK',
+        isIdle: true,
+        isOfflineTime: false,
+        appName: isOpenTodayShift ? 'Current Break' : 'Away / Inactivity Break',
+        windowTitle: null,
+        comment: 'Active Window: Screen Off / Inactivity / Offline Break',
+        durationMinutes: Math.round(missingSec / 60),
+        durationSeconds: missingSec,
+        clicks: 0,
+        keystrokes: 0,
+        screenshots: [],
+        hasScreenshot: false
+      });
+    }
+  }
+
+  reconciled.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
+  return reconciled;
 }
 
 // 24-Hour Visual Activity Timeline (Scrin.io-Style)
@@ -927,10 +1096,11 @@ export async function getActivityTimeline(req: Request, res: Response) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    const intervals = buildTimelineIntervals(logs, screenshots, offlineTimes);
+    const rawIntervals = buildTimelineIntervals(logs, screenshots, offlineTimes);
 
     const now = new Date();
     const sanitizedAtt = attendance ? sanitizeAttendanceTimes(attendance, now) : null;
+    const intervals = reconcileTimelineBreaks(rawIntervals, attendance, sanitizedAtt, now, user?.status);
 
     return res.status(200).json({
       success: true,

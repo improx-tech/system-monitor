@@ -266,7 +266,9 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       select: { lastActiveAt: true }
     });
 
-    const hasIncomingBreakRecord = filteredActivities.some(a => a.appName === 'Break' || (a.isIdle && (a.durationSeconds || 0) > 60));
+    const hasIncomingBreakRecord = filteredActivities.some(
+      a => (a.appName === 'Break' || a.isIdle) && (a.durationSeconds || 0) > 60
+    );
 
     if (userRecord?.lastActiveAt && !hasIncomingBreakRecord && !isCatchUp) {
       const todayBounds = getDayBounds(todayCompany);
@@ -278,10 +280,21 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       // If gap exceeds 60s (laptop lid closed, screen locked, or PC shut down during lunch/break)
       if (unrecordedGap >= 60) {
         const gapEndMs = effectiveStartMs + unrecordedGap * 1000;
-        const alreadyCoveredByBreak = existingBreakLogs.some(b => {
-          const bStart = b.recordedAt.getTime();
-          const bEnd = bStart + (b.durationSeconds || 0) * 1000;
-          const overlapMs = Math.min(bEnd, gapEndMs) - Math.max(bStart, effectiveStartMs);
+        const incomingSignificantBreaks = filteredActivities
+          .filter(a => (a.appName === 'Break' || a.isIdle) && (a.durationSeconds || 0) > 60)
+          .map(a => {
+            const bStart = new Date(a.recordedAt || now).getTime();
+            return { startMs: bStart, endMs: bStart + (a.durationSeconds || 0) * 1000 };
+          });
+        const allBreakWindows = [
+          ...existingBreakLogs.map(b => ({
+            startMs: b.recordedAt.getTime(),
+            endMs: b.recordedAt.getTime() + (b.durationSeconds || 0) * 1000
+          })),
+          ...incomingSignificantBreaks
+        ];
+        const alreadyCoveredByBreak = allBreakWindows.some(b => {
+          const overlapMs = Math.min(b.endMs, gapEndMs) - Math.max(b.startMs, effectiveStartMs);
           return overlapMs >= 30000;
         });
 
