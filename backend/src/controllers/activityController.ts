@@ -197,7 +197,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
     }
 
     // Group duration seconds by actual calendar date in company timezone
-    const dateGroups: Record<string, { active: number; idle: number; pause: number; minTime: Date }> = {};
+    const dateGroups: Record<string, { active: number; idle: number; pause: number; minTime: Date; maxTime: Date }> = {};
 
     const createRecords = filteredActivities.map((item) => {
       const hasInput = (item.mouseClicks && item.mouseClicks > 0) || (item.keystrokes && item.keystrokes > 0);
@@ -229,9 +229,14 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       const itemDate = getCompanyTodayString(itemRecordTime);
 
       if (!dateGroups[itemDate]) {
-        dateGroups[itemDate] = { active: 0, idle: 0, pause: 0, minTime: itemRecordTime };
-      } else if (itemRecordTime < dateGroups[itemDate].minTime) {
-        dateGroups[itemDate].minTime = itemRecordTime;
+        dateGroups[itemDate] = { active: 0, idle: 0, pause: 0, minTime: itemRecordTime, maxTime: itemRecordTime };
+      } else {
+        if (itemRecordTime < dateGroups[itemDate].minTime) {
+          dateGroups[itemDate].minTime = itemRecordTime;
+        }
+        if (itemRecordTime > dateGroups[itemDate].maxTime) {
+          dateGroups[itemDate].maxTime = itemRecordTime;
+        }
       }
 
       if (isExplicitPause) {
@@ -300,7 +305,13 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
 
         if (!alreadyCoveredByBreak) {
           if (!dateGroups[todayCompany]) {
-            dateGroups[todayCompany] = { active: 0, idle: 0, pause: 0, minTime: userRecord.lastActiveAt };
+            dateGroups[todayCompany] = {
+              active: 0,
+              idle: 0,
+              pause: 0,
+              minTime: userRecord.lastActiveAt,
+              maxTime: new Date(effectiveStartMs + 1000)
+            };
           }
           dateGroups[todayCompany].idle += unrecordedGap;
 
@@ -329,6 +340,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
     });
 
     let updatedTodaySanitized: any = null;
+    let todayShiftClosedWithoutNewWork = false;
 
     // Update Attendance per date inside an atomic transaction to avoid concurrent overwrite races
     for (const [dateKey, stats] of Object.entries(dateGroups)) {
@@ -371,9 +383,16 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
             }
           });
         } else {
-          // If employee is actively working live today, resume/reopen the shift if previously clocked out
+          // Only reopen a clocked-out today shift if incoming activity was recorded strictly AFTER clockOutAt
+          // (so an in-flight batch sent right before Clock Out never undoes Clock Out).
           const todayStr = getCompanyTodayString(now);
-          const shouldReopenShift = !isCatchUp && (dateKey === todayStr);
+          const hasActivityAfterClockOut =
+            !existingAtt.clockOutAt || stats.maxTime.getTime() > existingAtt.clockOutAt.getTime();
+          const shouldReopenShift = !isCatchUp && (dateKey === todayStr) && hasActivityAfterClockOut;
+
+          if (dateKey === todayCompany && existingAtt.clockOutAt && !shouldReopenShift) {
+            todayShiftClosedWithoutNewWork = true;
+          }
 
           const rawActive = (existingAtt.totalActiveSeconds || 0) + stats.active;
           const rawIdle = (existingAtt.totalIdleSeconds || 0) + stats.idle;
@@ -408,7 +427,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       });
     }
 
-    // Only update Live status if this is NOT a historical catch-up batch
+    // Only update Live status if this is NOT a historical catch-up batch and shift wasn't just clocked out
     const latestItem = activities[activities.length - 1];
     const resolvedLatest = resolveAppInfo(
       latestItem.processName || latestItem.appName,
@@ -437,7 +456,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       ? (pauseReason || 'Break')
       : (taskName || latestItem.taskName || (userStatus === 'IDLE' ? 'Away / Idle Break' : 'Active Task'));
 
-    if (!isCatchUp) {
+    if (!isCatchUp && !todayShiftClosedWithoutNewWork) {
       await prisma.user.update({
         where: { id: userId },
         data: {
