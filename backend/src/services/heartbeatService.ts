@@ -2,6 +2,18 @@ import { prisma } from '../config/prisma';
 import { socketService } from './socketService';
 import { sanitizeAttendanceTimes, getCompanyTodayString } from '../utils/timeZone';
 
+export function shouldAutoHealStuckClockout(
+  user: { status: string; lastActiveAt: Date | null },
+  attendance: { clockOutAt: Date | null } | undefined | null,
+  activeWindowCutoff: Date
+): boolean {
+  if (user.status === 'OFFLINE' || !user.lastActiveAt || !attendance?.clockOutAt) {
+    return false;
+  }
+  const lastActiveMs = user.lastActiveAt.getTime();
+  return lastActiveMs >= activeWindowCutoff.getTime() && lastActiveMs > attendance.clockOutAt.getTime();
+}
+
 export function startHeartbeatSupervisor() {
   let isRunning = false;
 
@@ -14,11 +26,13 @@ export function startHeartbeatSupervisor() {
       const awayThreshold = new Date(Date.now() - 90000); // 90 seconds (4.5 intervals) of no telemetry
       const maxInactivityThreshold = new Date(Date.now() - 4 * 60 * 60 * 1000); // 4 hours
 
-      // 0. Auto-heal: If an employee has recent activity (<15 mins) but has a stuck clockOutAt from app restart/exit, clear it and restore ONLINE
+      // 0. Auto-heal: Only reopen a stuck clockOutAt if user is NOT explicitly OFFLINE
+      // AND their latest activity happened strictly AFTER clockOutAt.
       const activeWindowCutoff = new Date(Date.now() - 15 * 60 * 1000);
-      const activeUsersWithStuckClockout = await prisma.user.findMany({
+      const candidateUsersWithClockout = await prisma.user.findMany({
         where: {
           isActive: true,
+          status: { not: 'OFFLINE' },
           lastActiveAt: { gte: activeWindowCutoff },
           attendances: {
             some: {
@@ -27,8 +41,22 @@ export function startHeartbeatSupervisor() {
             }
           }
         },
-        select: { id: true, name: true, lastActiveAt: true }
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          lastActiveAt: true,
+          attendances: {
+            where: { date: todayStr },
+            select: { clockOutAt: true },
+            take: 1
+          }
+        }
       });
+
+      const activeUsersWithStuckClockout = candidateUsersWithClockout.filter((u) =>
+        shouldAutoHealStuckClockout(u, u.attendances[0], activeWindowCutoff)
+      );
 
       for (const u of activeUsersWithStuckClockout) {
         await prisma.attendance.updateMany({

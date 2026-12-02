@@ -4,6 +4,7 @@ import { prisma } from '../config/prisma';
 import { generateToken } from '../utils/jwt';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { socketService } from '../services/socketService';
+import { getCompanyTodayString } from '../utils/timeZone';
 
 export async function login(req: Request, res: Response) {
   try {
@@ -104,7 +105,7 @@ export async function logout(req: AuthenticatedRequest, res: Response) {
     }
 
     const now = new Date();
-    const today = now.toISOString().split('T')[0];
+    const today = getCompanyTodayString(now);
 
     // Mark user offline
     await prisma.user.update({
