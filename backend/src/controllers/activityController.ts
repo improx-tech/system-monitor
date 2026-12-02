@@ -191,7 +191,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
         combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
         totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-        latestVersion: '1.0.4',
+        latestVersion: '1.0.5',
         updateUrl: '/updates/latest.yml'
       });
     }
@@ -485,7 +485,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
       combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
       totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-      latestVersion: '1.0.4',
+      latestVersion: '1.0.5',
       updateUrl: '/updates/latest.yml'
     });
   } catch (error: any) {

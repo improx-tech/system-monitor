@@ -1,8 +1,8 @@
-version: 1.0.4
+version: 1.0.5
 files:
-  - url: Improx Monitoring System Setup 1.0.4.exe
-    sha512: wan3UZMv6596HR1GUSBmv+Bofi80FYZhxSZZGrhI0sYKJTP9d2PA8mwfsIJIy414jVO4M34o5kKGhGHxQGSroQ==
-    size: 79767814
-path: Improx Monitoring System Setup 1.0.4.exe
-sha512: wan3UZMv6596HR1GUSBmv+Bofi80FYZhxSZZGrhI0sYKJTP9d2PA8mwfsIJIy414jVO4M34o5kKGhGHxQGSroQ==
-releaseDate: '2026-12-01T15:49:00.000Z'
+  - url: Improx Monitoring System Setup 1.0.5.exe
+    sha512: Hv8ptnoWghjkR2V76+tzzmVlHCmWiKMx8T1aaeo6yAza4bN+pZbxLsBY5lAyozatY9gud2xOF3JWjy9PlA36mA==
+    size: 79774570
+path: Improx Monitoring System Setup 1.0.5.exe
+sha512: Hv8ptnoWghjkR2V76+tzzmVlHCmWiKMx8T1aaeo6yAza4bN+pZbxLsBY5lAyozatY9gud2xOF3JWjy9PlA36mA==
+releaseDate: '2026-12-02T07:27:58.003Z'

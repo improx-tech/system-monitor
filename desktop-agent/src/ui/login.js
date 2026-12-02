@@ -1157,7 +1157,8 @@ function formatHoursMins(sec) {
 }
 
 let breakInterval = null;
-let breakSeconds = 0;
+let breakStartedAt = null;
+let activeBreakReason = '';
 
 function startDigitalTimer() {
   if (timerInterval) clearInterval(timerInterval);
@@ -1177,16 +1178,28 @@ function stopDigitalTimer() {
   }
 }
 
-function startBreakTimer() {
-  if (breakInterval) clearInterval(breakInterval);
-  breakSeconds = 0;
-  if (todayTimer) todayTimer.textContent = '0:00';
-  breakInterval = setInterval(() => {
-    breakSeconds++;
-    if (todayTimer && isPaused) {
-      todayTimer.textContent = formatTimerDisplay(breakSeconds);
+function startBreakTimer(pauseReason = '', serverPauseStartedAt = 0) {
+  const normalizedReason = pauseReason || 'Break';
+  if (breakInterval && breakStartedAt && activeBreakReason === normalizedReason) {
+    if (serverPauseStartedAt > 0 && Math.abs(breakStartedAt - serverPauseStartedAt) > 3000) {
+      breakStartedAt = serverPauseStartedAt;
     }
-  }, 1000);
+    return;
+  }
+
+  if (breakInterval) clearInterval(breakInterval);
+  breakStartedAt = serverPauseStartedAt > 0 ? serverPauseStartedAt : Date.now();
+  activeBreakReason = normalizedReason;
+
+  const renderBreakTick = () => {
+    const elapsed = Math.max(0, Math.floor((Date.now() - breakStartedAt) / 1000));
+    if (todayTimer && isPaused) {
+      todayTimer.textContent = formatTimerDisplay(elapsed);
+    }
+  };
+
+  renderBreakTick();
+  breakInterval = setInterval(renderBreakTick, 1000);
 }
 
 function stopBreakTimer() {
@@ -1194,6 +1207,8 @@ function stopBreakTimer() {
     clearInterval(breakInterval);
     breakInterval = null;
   }
+  breakStartedAt = null;
+  activeBreakReason = '';
 }
 
 function setActiveCategoryPill(category, isPausedState) {
@@ -1213,7 +1228,7 @@ function setActiveCategoryPill(category, isPausedState) {
   }
 }
 
-function setRunningState(running, paused = false, pauseReason = '') {
+function setRunningState(running, paused = false, pauseReason = '', pauseStartedAt = 0) {
   isRunning = running;
   isPaused = paused;
 
@@ -1245,7 +1260,7 @@ function setRunningState(running, paused = false, pauseReason = '') {
     startDigitalTimer();
   } else if (paused) {
     stopDigitalTimer();
-    startBreakTimer();
+    startBreakTimer(pauseReason, pauseStartedAt);
 
     if (btnPlay) {
       btnPlay.classList.remove('hidden');
@@ -1570,7 +1585,13 @@ async function handleLoginSubmit(e) {
         successBox.textContent = '✅ Connected! Loading Workspace...';
         successBox.classList.remove('hidden');
       }
-      showDashboardView({ user: res.user, isTracking: false, isPaused: false });
+      showDashboardView({
+        user: res.user,
+        isTracking: !!res.isTracking,
+        isPaused: false,
+        currentTask: res.currentTask,
+        userSettings: res.userSettings
+      });
     } else {
       if (errorBox) {
         errorBox.textContent = res && res.message ? ('❌ ' + res.message) : '❌ Login failed. Please check your credentials.';
@@ -1667,7 +1688,7 @@ function showDashboardView(state) {
   if (kpiBreak && state.idleHoursFormatted) kpiBreak.textContent = state.idleHoursFormatted;
 
   loadFrontBreakdown();
-  setRunningState(state.isTracking, state.isPaused, state.pauseReason);
+  setRunningState(state.isTracking, state.isPaused, state.pauseReason, state.pauseStartedAt || 0);
   setActiveCategoryPill(state.taskCategory, state.isPaused);
 }
 
