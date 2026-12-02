@@ -25,7 +25,7 @@ class AgentApplication {
   private taskCategory = 'WORK';
   private userSettings = {
     launchAtStartup: false,
-    autoStartTracking: true,
+    autoStartTracking: false,
     trayNotifications: true,
     minimizeToTray: true,
     startStopShortcut: 'Ctrl+Alt+S',
@@ -44,6 +44,8 @@ class AgentApplication {
   private sleepStartTime = 0;
   private lastTickTimestamp = Date.now();
   private isApplyingUpdate = false;
+  private isQuitting = false;
+  private logoutCompletedOnQuit = false;
   private pendingUpdateApplyTimer: NodeJS.Timeout | null = null;
   private pendingAutoResume: {
     wasTracking: boolean;
@@ -90,6 +92,9 @@ class AgentApplication {
           this.idleThresholdMinutes = data.idleThreshold;
           this.tracker.setIdleThreshold(this.idleThresholdMinutes);
         }
+        if (data.userSettings && typeof data.userSettings === 'object') {
+          this.userSettings = { ...this.userSettings, ...data.userSettings };
+        }
         if (data.autoResumeAfterUpdate) {
           this.pendingAutoResume = data.autoResumeAfterUpdate;
           this.saveConfig();
@@ -106,6 +111,7 @@ class AgentApplication {
         token: (this.syncService as any).token,
         screenshotInterval: this.screenshotIntervalMinutes,
         idleThreshold: this.idleThresholdMinutes,
+        userSettings: this.userSettings,
         ...(extra || {})
       };
       fs.writeFileSync(this.configFilePath, JSON.stringify(data, null, 2));
@@ -160,28 +166,55 @@ class AgentApplication {
         }
       } else {
         this.pendingAutoResume = null;
+        if (this.currentUser && this.userSettings.autoStartTracking) {
+          console.log('🟢 Auto-Resume Tracking enabled -> Starting tracking automatically on launch');
+          this.currentTask = this.currentTask || 'General Work';
+          this.taskCategory = this.taskCategory || 'WORK';
+          this.startTracking();
+          setTimeout(() => {
+            if (this.isTracking && !this.isPaused) {
+              this.pollAndSyncSample().catch(() => {});
+            }
+          }, 1500);
+        }
       }
     });
 
-    app.on('before-quit', async () => {
+    app.on('before-quit', async (event) => {
       if (this.pendingUpdateApplyTimer) {
         clearTimeout(this.pendingUpdateApplyTimer);
         this.pendingUpdateApplyTimer = null;
       }
-      if (!this.isApplyingUpdate) {
-        if (this.isTracking) {
-          await this.syncService.logout().catch(() => {});
-        }
+
+      if (!this.isApplyingUpdate && this.isTracking && !this.logoutCompletedOnQuit) {
+        event.preventDefault();
+        this.isQuitting = true;
+        this.logoutCompletedOnQuit = true;
+        try {
+          await Promise.race([
+            this.syncService.logout(),
+            new Promise((resolve) => setTimeout(resolve, 4000))
+          ]);
+        } catch (e) {}
+        this.tracker.destroy();
         if (this.autoUpdater.hasPendingUpdate()) {
           this.autoUpdater.applyUpdateIfPending(false);
         }
+        app.quit();
+        return;
+      }
+
+      if (!this.isApplyingUpdate && this.autoUpdater.hasPendingUpdate()) {
+        this.autoUpdater.applyUpdateIfPending(false);
       }
       this.tracker.destroy();
     });
 
     powerMonitor.on('shutdown', async () => {
+      this.isQuitting = true;
       if (!this.isApplyingUpdate) {
-        if (this.isTracking) {
+        if (this.isTracking && !this.logoutCompletedOnQuit) {
+          this.logoutCompletedOnQuit = true;
           await this.syncService.logout().catch(() => {});
         }
         if (this.autoUpdater.hasPendingUpdate()) {
@@ -327,6 +360,15 @@ class AgentApplication {
       this.notifyUIState();
     });
 
+    this.mainWindow.on('close', (event) => {
+      if (!this.isQuitting && !this.isApplyingUpdate && this.userSettings.minimizeToTray !== false) {
+        event.preventDefault();
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          this.mainWindow.hide();
+        }
+      }
+    });
+
     this.mainWindow.on('closed', () => {
       this.mainWindow = null;
     });
@@ -412,6 +454,8 @@ class AgentApplication {
       {
         label: 'Clock Out & Exit',
         click: async () => {
+          this.isQuitting = true;
+          this.logoutCompletedOnQuit = true;
           this.isTracking = false;
           if (this.activeWindowTimer) clearInterval(this.activeWindowTimer);
           if (this.screenshotTimer) clearInterval(this.screenshotTimer);
@@ -427,7 +471,7 @@ class AgentApplication {
   private setupAutoStart() {
     try {
       app.setLoginItemSettings({
-        openAtLogin: false
+        openAtLogin: !!this.userSettings.launchAtStartup
       });
     } catch (e) {}
   }
@@ -485,6 +529,7 @@ class AgentApplication {
   private applyPendingUpdateAndRestart(triggerReason: string): boolean {
     if (this.isApplyingUpdate || !this.autoUpdater.hasPendingUpdate()) return false;
     this.isApplyingUpdate = true;
+    this.isQuitting = true;
 
     if (this.pendingUpdateApplyTimer) {
       clearTimeout(this.pendingUpdateApplyTimer);
@@ -516,6 +561,7 @@ class AgentApplication {
     const started = this.autoUpdater.applyUpdateIfPending(true);
     if (!started) {
       this.isApplyingUpdate = false;
+      this.isQuitting = false;
       this.saveConfig();
     }
     return started;
@@ -660,8 +706,11 @@ class AgentApplication {
     });
 
     ipcMain.handle('clock-out-agent', async () => {
+      this.isQuitting = true;
+      this.logoutCompletedOnQuit = true;
       this.isTracking = false;
       this.isPaused = false;
+      this.pauseStartedAt = 0;
       if (this.activeWindowTimer) clearInterval(this.activeWindowTimer);
       if (this.screenshotTimer) clearInterval(this.screenshotTimer);
       await this.syncService.clockOut().catch(() => {});
@@ -681,8 +730,8 @@ class AgentApplication {
       try {
         console.log('📸 Manual screenshot capture requested by employee');
         await this.performScreenshotCapture();
-        const dateStr = new Date().toISOString().split('T')[0];
-        const shots = await this.syncService.getMyScreenshots(dateStr);
+        const istDate = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
+        const shots = await this.syncService.getMyScreenshots(istDate);
         return { success: true, screenshots: shots };
       } catch (e: any) {
         return { success: false, message: e.message };
@@ -790,9 +839,12 @@ class AgentApplication {
     ipcMain.handle('save-settings', (event, settings) => {
       this.userSettings = { ...this.userSettings, ...settings };
       if (this.userSettings.launchAtStartup !== undefined) {
-        app.setLoginItemSettings({ openAtLogin: !!this.userSettings.launchAtStartup });
+        try {
+          app.setLoginItemSettings({ openAtLogin: !!this.userSettings.launchAtStartup });
+        } catch (e) {}
       }
       this.saveConfig();
+      this.notifyUIState();
       return { success: true };
     });
 
@@ -835,9 +887,24 @@ class AgentApplication {
 
         this.saveConfig();
         await this.refreshTodayAttendance();
-        // Standby mode: tracking starts manually when user types task note & presses Play/Start
+        if (this.userSettings.autoStartTracking) {
+          this.currentTask = this.currentTask || 'General Work';
+          this.taskCategory = this.taskCategory || 'WORK';
+          this.startTracking();
+          setTimeout(() => {
+            if (this.isTracking && !this.isPaused) {
+              this.pollAndSyncSample().catch(() => {});
+            }
+          }, 1000);
+        }
         this.notifyUIState();
-        return { success: true, user: data.user, isTracking: false };
+        return {
+          success: true,
+          user: data.user,
+          isTracking: this.isTracking,
+          currentTask: this.currentTask,
+          userSettings: this.userSettings
+        };
       } catch (err: any) {
         console.error('Agent login error:', err.response?.data || err.message);
         return { success: false, message: err.response?.data?.message || err.message || 'Login failed' };
@@ -983,7 +1050,7 @@ class AgentApplication {
 
       for (const screen of screens) {
         console.log('📤 Uploading screenshot:', screen.filePath);
-        await this.syncService.uploadScreenshot(screen.filePath, {
+        const uploaded = await this.syncService.uploadScreenshot(screen.filePath, {
           displayIndex: screen.displayIndex,
           appName: sample.appName,
           windowTitle: sample.windowTitle,
@@ -991,7 +1058,10 @@ class AgentApplication {
           isIdle: sample.isIdle,
           takenAt: screen.takenAt
         });
-        this.screenshotEngine.cleanupTempFile(screen.filePath);
+        // Keep temp file when queued offline so flushOfflineQueue() can retry upload on reconnect
+        if (uploaded) {
+          this.screenshotEngine.cleanupTempFile(screen.filePath);
+        }
       }
     } catch (e) {
       console.warn('Screenshot capture routine error:', e);

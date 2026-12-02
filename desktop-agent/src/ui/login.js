@@ -1585,7 +1585,13 @@ async function handleLoginSubmit(e) {
         successBox.textContent = '✅ Connected! Loading Workspace...';
         successBox.classList.remove('hidden');
       }
-      showDashboardView({ user: res.user, isTracking: false, isPaused: false });
+      showDashboardView({
+        user: res.user,
+        isTracking: !!res.isTracking,
+        isPaused: false,
+        currentTask: res.currentTask,
+        userSettings: res.userSettings
+      });
     } else {
       if (errorBox) {
         errorBox.textContent = res && res.message ? ('❌ ' + res.message) : '❌ Login failed. Please check your credentials.';
