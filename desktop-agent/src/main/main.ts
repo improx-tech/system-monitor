@@ -435,12 +435,17 @@ class AgentApplication {
   private isPaused = false;
   private pauseReason = '';
   private pauseComment = '';
+  private pauseStartedAt = 0;
   private totalActiveSeconds = 0;
   private totalIdleSeconds = 0;
 
   public pauseTracking(reason: string, comment?: string) {
+    const nextReason = reason || 'Break';
+    if (!this.isPaused || this.pauseReason !== nextReason || !this.pauseStartedAt) {
+      this.pauseStartedAt = Date.now();
+    }
     this.isPaused = true;
-    this.pauseReason = reason || 'Break';
+    this.pauseReason = nextReason;
     this.pauseComment = comment || '';
     this.updateTrayMenu();
     this.notifyUIState();
@@ -520,6 +525,7 @@ class AgentApplication {
     this.isPaused = false;
     this.pauseReason = '';
     this.pauseComment = '';
+    this.pauseStartedAt = 0;
     this.lastTickTimestamp = Date.now();
     this.updateTrayMenu();
     this.notifyUIState();
@@ -631,6 +637,7 @@ class AgentApplication {
         taskCategory: this.taskCategory,
         pauseReason: this.pauseReason,
         pauseComment: this.pauseComment,
+        pauseStartedAt: this.pauseStartedAt,
         user: this.currentUser,
         serverUrl: this.serverUrl,
         totalActiveSeconds: this.totalActiveSeconds,
@@ -702,6 +709,7 @@ class AgentApplication {
         taskCategory: this.taskCategory,
         pauseReason: this.pauseReason,
         pauseComment: this.pauseComment,
+        pauseStartedAt: this.pauseStartedAt,
         user: this.currentUser,
         serverUrl: this.serverUrl,
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
@@ -724,6 +732,7 @@ class AgentApplication {
       this.isPaused = false;
       this.pauseReason = '';
       this.pauseComment = '';
+      this.pauseStartedAt = 0;
       if (!this.isTracking) {
         this.startTracking();
       } else {
