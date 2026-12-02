@@ -1,22 +1,28 @@
 import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { spawn } from 'child_process';
 import axios from 'axios';
 
 export class AutoUpdateManager {
-  private currentVersion = '1.0.1';
+  private currentVersion = '1.0.5';
   private updatePending = false;
   private downloadedInstallerPath: string | null = null;
   private serverUrl = 'https://monitor.improxtech.com';
   private checkTimer: NodeJS.Timeout | null = null;
+  private staggeredCheckTimer: NodeJS.Timeout | null = null;
+  private scheduledVersion: string | null = null;
+  private isCheckingOrDownloading = false;
+  private onUpdateReady?: (version: string) => void;
 
-  constructor(serverUrl?: string) {
+  constructor(serverUrl?: string, onUpdateReady?: (version: string) => void) {
     if (serverUrl) this.serverUrl = serverUrl.replace(/\/$/, '');
+    this.onUpdateReady = onUpdateReady;
     try {
-      this.currentVersion = app ? app.getVersion() : '1.0.0';
+      this.currentVersion = app ? app.getVersion() : '1.0.5';
     } catch (e) {
-      this.currentVersion = '1.0.0';
+      this.currentVersion = '1.0.5';
     }
   }
 
@@ -26,44 +32,76 @@ export class AutoUpdateManager {
 
   public startPeriodicChecks() {
     if (this.checkTimer) clearInterval(this.checkTimer);
-    // Stagger initial check between 15s and 120s so 500 office machines don't spike the server simultaneously
-    const initialJitterMs = 15000 + Math.floor(Math.random() * 105000);
+    // Stagger initial check between 10s and 45s so 500 office machines don't spike the server simultaneously
+    const initialJitterMs = 10000 + Math.floor(Math.random() * 35000);
     setTimeout(() => {
       this.checkForUpdates();
     }, initialJitterMs);
 
-    // Check for updates every 1 hour with +/- 5 min jitter
-    const intervalMs = 3600000 + Math.floor(Math.random() * 300000);
+    // Fallback check every 15 minutes with +/- 2 min jitter
+    const intervalMs = 15 * 60 * 1000 + Math.floor(Math.random() * 120000);
     this.checkTimer = setInterval(() => {
       this.checkForUpdates();
     }, intervalMs);
   }
 
+  /**
+   * Called from 30s telemetry upload responses when backend advertises a newer latestVersion.
+   * Spreads downloads across 5s-180s to avoid thundering herd on 500 PCs while updating quickly.
+   */
+  public notifyServerVersion(remoteVersion?: string) {
+    if (!remoteVersion || this.updatePending || this.isCheckingOrDownloading) return;
+    if (!this.isHigherVersion(remoteVersion, this.currentVersion)) return;
+    if (this.scheduledVersion === remoteVersion && this.staggeredCheckTimer) return;
+
+    this.scheduledVersion = remoteVersion;
+    const delayMs = 5000 + Math.floor(Math.random() * 175000);
+    console.log(`📢 Server advertised Desktop Agent v${remoteVersion} (current: v${this.currentVersion}). Scheduling update in ${Math.round(delayMs / 1000)}s...`);
+
+    if (this.staggeredCheckTimer) clearTimeout(this.staggeredCheckTimer);
+    this.staggeredCheckTimer = setTimeout(() => {
+      this.staggeredCheckTimer = null;
+      this.checkForUpdates();
+    }, delayMs);
+  }
+
   public async checkForUpdates(): Promise<boolean> {
+    if (this.isCheckingOrDownloading) return false;
+    this.isCheckingOrDownloading = true;
+
     try {
-      const manifestUrl = `${this.serverUrl}/updates/latest.yml`;
+      const manifestUrl = `${this.serverUrl}/updates/latest.yml?t=${Date.now()}`;
       console.log(`🔍 Silent auto-update check against: ${manifestUrl}`);
-      
-      const res = await axios.get(manifestUrl, { timeout: 10000 });
+
+      const res = await axios.get(manifestUrl, { timeout: 15000 });
       if (!res.data) return false;
 
       const rawText = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
       const versionMatch = rawText.match(/version:\s*([0-9]+\.[0-9]+\.[0-9]+)/i);
       const exeMatch = rawText.match(/path:\s*([^\r\n]+)/i);
+      const shaMatch = rawText.match(/sha512:\s*([^\r\n]+)/i);
+      const sizeMatch = rawText.match(/size:\s*([0-9]+)/i);
 
       if (!versionMatch) return false;
       const remoteVersion = versionMatch[1];
       const remoteExeName = exeMatch ? exeMatch[1].trim() : `Improx Monitoring System Setup ${remoteVersion}.exe`;
+      const expectedSha512 = shaMatch ? shaMatch[1].trim() : undefined;
+      const expectedSize = sizeMatch ? parseInt(sizeMatch[1], 10) : undefined;
 
       if (this.isHigherVersion(remoteVersion, this.currentVersion)) {
         console.log(`🚀 New Desktop Agent update found: v${remoteVersion} (current: v${this.currentVersion})`);
-        await this.downloadUpdateSilently(remoteVersion, remoteExeName);
-        return true;
+        const ready = await this.downloadUpdateSilently(remoteVersion, remoteExeName, expectedSha512, expectedSize);
+        if (ready && this.onUpdateReady) {
+          this.onUpdateReady(remoteVersion);
+        }
+        return ready;
       } else {
         console.log(`✅ Desktop Agent is up to date (v${this.currentVersion}).`);
       }
     } catch (e: any) {
       console.log('Silent auto-update check deferred:', e.message);
+    } finally {
+      this.isCheckingOrDownloading = false;
     }
     return false;
   }
@@ -80,39 +118,111 @@ export class AutoUpdateManager {
     return false;
   }
 
-  private async downloadUpdateSilently(version: string, exeName: string) {
+  private verifyInstallerFile(filePath: string, expectedSha512?: string, expectedSize?: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      try {
+        if (!fs.existsSync(filePath)) return resolve(false);
+        const stat = fs.statSync(filePath);
+        if (stat.size <= 0) return resolve(false);
+        if (expectedSize && stat.size !== expectedSize) {
+          console.warn(`⚠️ Update size mismatch for ${filePath}: got ${stat.size}, expected ${expectedSize}`);
+          return resolve(false);
+        }
+        if (!expectedSha512) return resolve(true);
+
+        const hash = crypto.createHash('sha512');
+        const stream = fs.createReadStream(filePath);
+        stream.on('data', (chunk) => hash.update(chunk));
+        stream.on('end', () => {
+          const digest = hash.digest('base64');
+          const matches = digest === expectedSha512;
+          if (!matches) {
+            console.warn(`⚠️ Update SHA-512 mismatch for ${filePath}`);
+          }
+          resolve(matches);
+        });
+        stream.on('error', () => resolve(false));
+      } catch (e) {
+        resolve(false);
+      }
+    });
+  }
+
+  private cleanupOldInstallers(userDataDir: string, keepFileName: string) {
     try {
-      const downloadUrl = `${this.serverUrl}/updates/${encodeURIComponent(exeName)}`;
-      const userDataDir = app ? app.getPath('userData') : '.';
-      const tempPath = path.join(userDataDir, `Improx-Update-${version}.exe`);
+      const files = fs.readdirSync(userDataDir);
+      for (const file of files) {
+        if (file.startsWith('Improx-Update-') && file !== keepFileName) {
+          fs.unlinkSync(path.join(userDataDir, file));
+        }
+      }
+    } catch (e) {}
+  }
+
+  private async downloadUpdateSilently(
+    version: string,
+    exeName: string,
+    expectedSha512?: string,
+    expectedSize?: number
+  ): Promise<boolean> {
+    const userDataDir = app ? app.getPath('userData') : '.';
+    const fileName = `Improx-Update-${version}.exe`;
+    const tempPath = path.join(userDataDir, fileName);
+    const partPath = `${tempPath}.part`;
+
+    try {
+      this.cleanupOldInstallers(userDataDir, fileName);
 
       if (fs.existsSync(tempPath)) {
-        this.downloadedInstallerPath = tempPath;
-        this.updatePending = true;
-        console.log(`✅ Update v${version} already downloaded: ${tempPath}`);
-        return;
+        const valid = await this.verifyInstallerFile(tempPath, expectedSha512, expectedSize);
+        if (valid) {
+          this.downloadedInstallerPath = tempPath;
+          this.updatePending = true;
+          console.log(`✅ Verified existing update v${version} ready: ${tempPath}`);
+          return true;
+        }
+        console.warn(`🗑️ Removing corrupt/incomplete cached update v${version}, re-downloading...`);
+        try { fs.unlinkSync(tempPath); } catch (e) {}
       }
 
+      if (fs.existsSync(partPath)) {
+        try { fs.unlinkSync(partPath); } catch (e) {}
+      }
+
+      const downloadUrl = `${this.serverUrl}/updates/${encodeURIComponent(exeName)}`;
       console.log(`📥 Downloading update v${version} silently in background from ${downloadUrl}...`);
       const response = await axios({
         url: downloadUrl,
         method: 'GET',
-        responseType: 'stream'
+        responseType: 'stream',
+        timeout: 120000
       });
 
-      const writer = fs.createWriteStream(tempPath);
+      const writer = fs.createWriteStream(partPath);
       response.data.pipe(writer);
 
       await new Promise<void>((resolve, reject) => {
         writer.on('finish', () => resolve());
         writer.on('error', (err) => reject(err));
+        response.data.on('error', (err: any) => reject(err));
       });
 
+      const validDownload = await this.verifyInstallerFile(partPath, expectedSha512, expectedSize);
+      if (!validDownload) {
+        console.error(`❌ Downloaded update v${version} failed integrity verification. Deleting corrupt file.`);
+        try { fs.unlinkSync(partPath); } catch (e) {}
+        return false;
+      }
+
+      fs.renameSync(partPath, tempPath);
       this.downloadedInstallerPath = tempPath;
       this.updatePending = true;
-      console.log(`✅ Update v${version} downloaded silently to: ${tempPath}`);
+      console.log(`✅ Update v${version} downloaded and SHA-512 verified at: ${tempPath}`);
+      return true;
     } catch (e: any) {
       console.warn('Failed to download update silently:', e.message);
+      try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (err) {}
+      return false;
     }
   }
 
@@ -120,14 +230,29 @@ export class AutoUpdateManager {
     return this.updatePending && !!this.downloadedInstallerPath && fs.existsSync(this.downloadedInstallerPath);
   }
 
-  public applyUpdateIfPending(quitCurrentApp: boolean = false): boolean {
+  public applyUpdateIfPending(quitCurrentApp: boolean = true): boolean {
     if (!this.hasPendingUpdate() || !this.downloadedInstallerPath) return false;
+    if (process.platform !== 'win32') return false;
 
     console.log(`🔄 Applying Desktop Agent silent update (${this.downloadedInstallerPath})...`);
     try {
-      const installerPath = this.downloadedInstallerPath;
-      // Wait 2 seconds for current process to exit, then run silent installer /S
-      const psCmd = `Start-Sleep -Seconds 2; Start-Process -FilePath "${installerPath}" -ArgumentList "/S"`;
+      const installerPath = this.downloadedInstallerPath.replace(/'/g, "''");
+      const currentPid = process.pid;
+      const exePath = process.execPath.replace(/'/g, "''");
+
+      // Wait for current Electron PID to completely release locks, install silently (/S -Wait),
+      // then relaunch the updated agent automatically if NSIS didn't launch it.
+      const psCmd = [
+        `Wait-Process -Id ${currentPid} -Timeout 20 -ErrorAction SilentlyContinue;`,
+        `Start-Sleep -Milliseconds 800;`,
+        `Get-Process -Name 'native_tracker' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue;`,
+        `Start-Process -FilePath '${installerPath}' -ArgumentList '/S' -Wait;`,
+        `Start-Sleep -Seconds 2;`,
+        `if (-not (Get-Process -Name 'Improx Monitoring System' -ErrorAction SilentlyContinue)) {`,
+        `  if (Test-Path '${exePath}') { Start-Process -FilePath '${exePath}' }`,
+        `}`
+      ].join(' ');
+
       const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], {
         detached: true,
         stdio: 'ignore'
@@ -138,7 +263,7 @@ export class AutoUpdateManager {
       if (quitCurrentApp && app) {
         setTimeout(() => {
           app.quit();
-        }, 500);
+        }, 300);
       }
       return true;
     } catch (e) {

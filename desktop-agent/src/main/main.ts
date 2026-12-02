@@ -43,13 +43,24 @@ class AgentApplication {
   private lastScreenshotTime = 0;
   private sleepStartTime = 0;
   private lastTickTimestamp = Date.now();
+  private isApplyingUpdate = false;
+  private pendingUpdateApplyTimer: NodeJS.Timeout | null = null;
+  private pendingAutoResume: {
+    wasTracking: boolean;
+    isPaused: boolean;
+    currentTask: string;
+    taskCategory: string;
+    pauseReason: string;
+    pauseComment: string;
+    savedAt: number;
+  } | null = null;
 
   constructor() {
     this.offlineQueue = new OfflineQueue();
     this.syncService = new SyncService(this.serverUrl, this.offlineQueue);
     this.screenshotEngine = new ScreenshotEngine();
     this.tracker = new NativeTrackerSupervisor(this.idleThresholdMinutes);
-    this.autoUpdater = new AutoUpdateManager(this.serverUrl);
+    this.autoUpdater = new AutoUpdateManager(this.serverUrl, (version) => this.handleUpdateReady(version));
 
     const userDataPath = app ? app.getPath('userData') : path.join(process.env.APPDATA || '.', 'ImproxAgent');
     if (!fs.existsSync(userDataPath)) {
@@ -79,18 +90,23 @@ class AgentApplication {
           this.idleThresholdMinutes = data.idleThreshold;
           this.tracker.setIdleThreshold(this.idleThresholdMinutes);
         }
+        if (data.autoResumeAfterUpdate) {
+          this.pendingAutoResume = data.autoResumeAfterUpdate;
+          this.saveConfig();
+        }
       }
     } catch (e) {}
   }
 
-  private saveConfig() {
+  private saveConfig(extra?: Record<string, any>) {
     try {
       const data = {
         serverUrl: this.serverUrl,
         user: this.currentUser,
         token: (this.syncService as any).token,
         screenshotInterval: this.screenshotIntervalMinutes,
-        idleThreshold: this.idleThresholdMinutes
+        idleThreshold: this.idleThresholdMinutes,
+        ...(extra || {})
       };
       fs.writeFileSync(this.configFilePath, JSON.stringify(data, null, 2));
     } catch (e) {}
@@ -119,26 +135,58 @@ class AgentApplication {
       // Start background silent auto-update checker
       this.autoUpdater.startPeriodicChecks();
 
-      // Require explicit employee manual action to start work
+      // Require explicit employee manual action to start work unless resuming right after a silent self-update
       this.createLoginWindow();
+
+      if (
+        this.pendingAutoResume &&
+        this.currentUser &&
+        Date.now() - (this.pendingAutoResume.savedAt || 0) < 3 * 60 * 1000
+      ) {
+        const snap = this.pendingAutoResume;
+        this.pendingAutoResume = null;
+        this.currentTask = snap.currentTask || 'General Work';
+        this.taskCategory = snap.taskCategory || 'WORK';
+        if (snap.wasTracking) {
+          console.log(`🔄 Restoring active tracking automatically after silent update (task: ${this.currentTask})`);
+          this.startTracking();
+          if (snap.isPaused) {
+            this.isPaused = true;
+            this.pauseReason = snap.pauseReason || 'Break';
+            this.pauseComment = snap.pauseComment || '';
+            this.updateTrayMenu();
+          }
+          this.notifyUIState();
+        }
+      } else {
+        this.pendingAutoResume = null;
+      }
     });
 
     app.on('before-quit', async () => {
-      if (this.isTracking) {
-        await this.syncService.logout().catch(() => {});
+      if (this.pendingUpdateApplyTimer) {
+        clearTimeout(this.pendingUpdateApplyTimer);
+        this.pendingUpdateApplyTimer = null;
       }
-      if (this.autoUpdater.hasPendingUpdate()) {
-        this.autoUpdater.applyUpdateIfPending();
+      if (!this.isApplyingUpdate) {
+        if (this.isTracking) {
+          await this.syncService.logout().catch(() => {});
+        }
+        if (this.autoUpdater.hasPendingUpdate()) {
+          this.autoUpdater.applyUpdateIfPending(false);
+        }
       }
       this.tracker.destroy();
     });
 
     powerMonitor.on('shutdown', async () => {
-      if (this.isTracking) {
-        await this.syncService.logout().catch(() => {});
-      }
-      if (this.autoUpdater.hasPendingUpdate()) {
-        this.autoUpdater.applyUpdateIfPending();
+      if (!this.isApplyingUpdate) {
+        if (this.isTracking) {
+          await this.syncService.logout().catch(() => {});
+        }
+        if (this.autoUpdater.hasPendingUpdate()) {
+          this.autoUpdater.applyUpdateIfPending(false);
+        }
       }
     });
 
@@ -310,7 +358,7 @@ class AgentApplication {
         );
 
     this.tray = new Tray(icon);
-    const appVer = app ? app.getVersion() : '1.0.4';
+    const appVer = app ? app.getVersion() : '1.0.5';
     this.tray.setToolTip(`Improx Monitoring Agent v${appVer}`);
     this.updateTrayMenu();
 
@@ -335,7 +383,7 @@ class AgentApplication {
         : '🟢 Tracking (Active)'
       : '🔴 Paused';
 
-    const appVer = app ? app.getVersion() : '1.0.4';
+    const appVer = app ? app.getVersion() : '1.0.5';
     const contextMenu = Menu.buildFromTemplate([
       { label: `Improx Monitoring v${appVer}`, enabled: false },
       { label: 'Employee: ' + employeeName, enabled: false },
@@ -406,8 +454,66 @@ class AgentApplication {
     // Apply downloaded updates silently during breaks
     if (this.autoUpdater.hasPendingUpdate()) {
       console.log('⏸️ Employee paused/took a break. Applying background auto-update now...');
-      this.autoUpdater.applyUpdateIfPending();
+      this.applyPendingUpdateAndRestart('manual-pause');
     }
+  }
+
+  private handleUpdateReady(version: string) {
+    if (this.isApplyingUpdate || !this.autoUpdater.hasPendingUpdate()) return;
+
+    // Apply immediately if user is in standby, paused, or currently idle; otherwise schedule within 45s
+    if (!this.isTracking || this.isPaused || this.lastSample?.isIdle) {
+      console.log(`🚀 Update v${version} ready (idle/paused/standby). Restarting silently to install...`);
+      this.applyPendingUpdateAndRestart('idle-or-standby');
+      return;
+    }
+
+    if (!this.pendingUpdateApplyTimer) {
+      console.log(`🚀 Update v${version} ready. Scheduling seamless auto-install restart in 45s...`);
+      this.pendingUpdateApplyTimer = setTimeout(() => {
+        this.pendingUpdateApplyTimer = null;
+        this.applyPendingUpdateAndRestart('auto-scheduled');
+      }, 45000);
+    }
+  }
+
+  private applyPendingUpdateAndRestart(triggerReason: string): boolean {
+    if (this.isApplyingUpdate || !this.autoUpdater.hasPendingUpdate()) return false;
+    this.isApplyingUpdate = true;
+
+    if (this.pendingUpdateApplyTimer) {
+      clearTimeout(this.pendingUpdateApplyTimer);
+      this.pendingUpdateApplyTimer = null;
+    }
+
+    console.log(`🔄 Preparing seamless update restart (trigger: ${triggerReason})...`);
+
+    if (this.activeWindowTimer) clearInterval(this.activeWindowTimer);
+    if (this.screenshotTimer) clearInterval(this.screenshotTimer);
+    this.activeWindowTimer = null;
+    this.screenshotTimer = null;
+
+    // Save short-lived resume snapshot so tracking continues automatically once updated exe relaunches
+    this.saveConfig({
+      autoResumeAfterUpdate: {
+        wasTracking: this.isTracking,
+        isPaused: this.isPaused,
+        currentTask: this.currentTask,
+        taskCategory: this.taskCategory,
+        pauseReason: this.pauseReason,
+        pauseComment: this.pauseComment,
+        savedAt: Date.now()
+      }
+    });
+
+    this.tracker.destroy();
+
+    const started = this.autoUpdater.applyUpdateIfPending(true);
+    if (!started) {
+      this.isApplyingUpdate = false;
+      this.saveConfig();
+    }
+    return started;
   }
 
   public resumeTracking() {
@@ -531,7 +637,7 @@ class AgentApplication {
         totalIdleSeconds: this.totalIdleSeconds,
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
         idleHoursFormatted: this.formatSeconds(this.totalIdleSeconds),
-        appVersion: app ? app.getVersion() : '1.0.4',
+        appVersion: app ? app.getVersion() : '1.0.5',
         userSettings: this.userSettings
       });
     }
@@ -600,7 +706,7 @@ class AgentApplication {
         serverUrl: this.serverUrl,
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
         idleHoursFormatted: this.formatSeconds(this.totalIdleSeconds),
-        appVersion: app ? app.getVersion() : '1.0.4',
+        appVersion: app ? app.getVersion() : '1.0.5',
         userSettings: this.userSettings,
         teamSettings: {
           screenshotsPerHour: Math.round(60 / this.screenshotIntervalMinutes),
@@ -818,6 +924,9 @@ class AgentApplication {
         this.totalIdleSeconds = res.combinedBreakSeconds;
       } else if (typeof res.totalIdleSeconds === 'number') {
         this.totalIdleSeconds = res.totalIdleSeconds;
+      }
+      if (res.latestVersion) {
+        this.autoUpdater.notifyServerVersion(res.latestVersion);
       }
     }
 
