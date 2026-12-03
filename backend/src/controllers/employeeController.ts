@@ -3,7 +3,24 @@ import { AuthenticatedRequest } from '../middleware/auth';
 import { prisma } from '../config/prisma';
 import { buildTimelineIntervals, reconcileTimelineBreaks } from './adminController';
 import { extractYouTubeVideoTitle } from '../config/appCategories';
-import { getCompanyTodayString, getDayBounds, sanitizeAttendanceTimes } from '../utils/timeZone';
+import {
+  getCompanyTodayString,
+  getDayBounds,
+  getShiftDayBounds,
+  resolveEffectiveShiftDate,
+  sanitizeAttendanceTimes
+} from '../utils/timeZone';
+
+async function getUserShiftContext(userId: string, requestedDate?: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, name: true, email: true, department: true, shift: true, currentTask: true, status: true }
+  });
+  const now = new Date();
+  const dateStr = resolveEffectiveShiftDate(requestedDate, user?.shift, now);
+  const { startOfDay, endOfDay } = getShiftDayBounds(dateStr, user?.shift);
+  return { user, dateStr, startOfDay, endOfDay, now };
+}
 
 export async function getMyProfile(req: AuthenticatedRequest, res: Response) {
   try {
@@ -42,8 +59,7 @@ export async function getMyScreenshots(req: AuthenticatedRequest, res: Response)
     const userId = req.user?.userId;
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-    const dateStr = (req.query.date as string) || getCompanyTodayString();
-    const { startOfDay, endOfDay } = getDayBounds(dateStr);
+    const { dateStr, startOfDay, endOfDay } = await getUserShiftContext(userId, req.query.date as string | undefined);
 
     const screenshots = await prisma.screenshot.findMany({
       where: {
@@ -104,14 +120,12 @@ export async function getMyTimeline(req: AuthenticatedRequest, res: Response) {
     const userId = req.user?.userId;
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-    const dateStr = (req.query.date as string) || getCompanyTodayString();
-    const { startOfDay, endOfDay } = getDayBounds(dateStr);
+    const { user, dateStr, startOfDay, endOfDay, now } = await getUserShiftContext(
+      userId,
+      req.query.date as string | undefined
+    );
 
-    const [user, logs, attendance, screenshots, offlineTimes] = await Promise.all([
-      prisma.user.findUnique({
-        where: { id: userId },
-        select: { id: true, name: true, email: true, department: true, shift: true, currentTask: true }
-      }),
+    const [logs, attendance, screenshots, offlineTimes] = await Promise.all([
       prisma.activityLog.findMany({
         where: {
           userId,
@@ -141,9 +155,8 @@ export async function getMyTimeline(req: AuthenticatedRequest, res: Response) {
 
     const rawIntervals = buildTimelineIntervals(logs, screenshots, offlineTimes);
 
-    const now = new Date();
-    const sanitizedAtt = attendance ? sanitizeAttendanceTimes(attendance, now) : null;
-    const intervals = reconcileTimelineBreaks(rawIntervals, attendance, sanitizedAtt, now, (user as any)?.status);
+    const sanitizedAtt = attendance ? sanitizeAttendanceTimes(attendance, now, user?.shift) : null;
+    const intervals = reconcileTimelineBreaks(rawIntervals, attendance, sanitizedAtt, now, user?.status, user?.shift);
 
     return res.status(200).json({
       success: true,
@@ -180,7 +193,7 @@ export async function getMyTimesheet(req: AuthenticatedRequest, res: Response) {
     const userId = req.user?.userId;
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-    const dateStr = (req.query.date as string) || getCompanyTodayString();
+    const { user, dateStr, now } = await getUserShiftContext(userId, req.query.date as string | undefined);
 
     const attendance = await prisma.attendance.findUnique({
       where: { userId_date: { userId, date: dateStr } }
@@ -199,8 +212,7 @@ export async function getMyTimesheet(req: AuthenticatedRequest, res: Response) {
       });
     }
 
-    const now = new Date();
-    const sanitized = sanitizeAttendanceTimes(attendance, now);
+    const sanitized = sanitizeAttendanceTimes(attendance, now, user?.shift);
     const activeHours = parseFloat((sanitized.totalActiveSeconds / 3600).toFixed(2));
     const idleHours = parseFloat((sanitized.combinedBreakSeconds / 3600).toFixed(2));
     const totalHours = parseFloat((sanitized.totalWorkSeconds / 3600).toFixed(2));
@@ -234,8 +246,7 @@ export async function getMyAnalytics(req: AuthenticatedRequest, res: Response) {
     const userId = req.user?.userId;
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-    const dateStr = (req.query.date as string) || getCompanyTodayString();
-    const { startOfDay, endOfDay } = getDayBounds(dateStr);
+    const { dateStr, startOfDay, endOfDay } = await getUserShiftContext(userId, req.query.date as string | undefined);
 
     const appUsage = await prisma.activityLog.groupBy({
       by: ['appName', 'category'],
@@ -365,7 +376,7 @@ export async function getMyOfflineTimes(req: AuthenticatedRequest, res: Response
     const userId = req.user?.userId;
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-    const dateStr = (req.query.date as string) || getCompanyTodayString();
+    const { dateStr } = await getUserShiftContext(userId, req.query.date as string | undefined);
     const records = await prisma.offlineTime.findMany({
       where: { userId, date: dateStr },
       orderBy: { startTime: 'asc' }
@@ -415,8 +426,7 @@ export async function getMyYouTubeHistory(req: AuthenticatedRequest, res: Respon
     const userId = req.user?.userId;
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
-    const dateStr = (req.query.date as string) || getCompanyTodayString();
-    const { startOfDay, endOfDay } = getDayBounds(dateStr);
+    const { dateStr, startOfDay, endOfDay } = await getUserShiftContext(userId, req.query.date as string | undefined);
 
     const ytLogs = await prisma.activityLog.findMany({
       where: {
@@ -468,18 +478,18 @@ export async function getMyDetailedReports(req: AuthenticatedRequest, res: Respo
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
     const { date, dateFrom, dateTo } = req.query as { date?: string; dateFrom?: string; dateTo?: string };
-    const targetDate = date || new Date().toISOString().split('T')[0];
+    const { user, dateStr: targetDate, startOfDay, endOfDay } = await getUserShiftContext(userId, date);
 
     const whereClause: any = { userId };
     if (dateFrom && dateTo) {
       whereClause.recordedAt = {
-        gte: new Date(`${dateFrom}T00:00:00.000Z`),
-        lte: new Date(`${dateTo}T23:59:59.999Z`)
+        gte: getShiftDayBounds(dateFrom, user?.shift).startOfDay,
+        lte: getShiftDayBounds(dateTo, user?.shift).endOfDay
       };
     } else {
       whereClause.recordedAt = {
-        gte: new Date(`${targetDate}T00:00:00.000Z`),
-        lte: new Date(`${targetDate}T23:59:59.999Z`)
+        gte: startOfDay,
+        lte: endOfDay
       };
     }
 

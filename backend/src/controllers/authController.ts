@@ -4,7 +4,7 @@ import { prisma } from '../config/prisma';
 import { generateToken } from '../utils/jwt';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { socketService } from '../services/socketService';
-import { getCompanyTodayString } from '../utils/timeZone';
+import { getCompanyTodayString, getShiftDateString } from '../utils/timeZone';
 
 export async function login(req: Request, res: Response) {
   try {
@@ -105,10 +105,9 @@ export async function logout(req: AuthenticatedRequest, res: Response) {
     }
 
     const now = new Date();
-    const today = getCompanyTodayString(now);
 
-    // Mark user offline
-    await prisma.user.update({
+    // Mark user offline and read their shift to close the right workday attendance row
+    const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: {
         status: 'OFFLINE',
@@ -116,12 +115,18 @@ export async function logout(req: AuthenticatedRequest, res: Response) {
         currentApp: null,
         currentTitle: null,
         currentDomain: null
-      }
+      },
+      select: { shift: true }
     });
 
-    // Record Clock-Out time
+    const today = getShiftDateString(now, updatedUser.shift);
+
+    // Record Clock-Out time on the active shift
     await prisma.attendance.updateMany({
-      where: { userId, date: today },
+      where: {
+        userId,
+        OR: [{ date: today }, { clockOutAt: null }]
+      },
       data: { clockOutAt: now }
     });
 

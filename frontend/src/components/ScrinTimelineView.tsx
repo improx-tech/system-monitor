@@ -49,6 +49,26 @@ const categoryColors: Record<ActivityCategory, { bg: string; text: string; borde
   OTHER: { bg: 'bg-slate-50', text: 'text-slate-700', border: 'border-slate-200', label: '📁 Other' }
 };
 
+function isNightShiftSchedule(shift?: string): boolean {
+  if (!shift) return false;
+  if (/night/i.test(shift)) return true;
+  const matches = Array.from(shift.matchAll(/(\d{1,2}):(\d{2})\s*(AM|PM)?/gi));
+  if (matches.length >= 2) {
+    const toMins = (hStr: string, mStr: string, mer?: string) => {
+      let h = parseInt(hStr, 10);
+      const m = parseInt(mStr, 10);
+      if (mer) {
+        const up = mer.toUpperCase();
+        if (up === 'PM' && h < 12) h += 12;
+        if (up === 'AM' && h === 12) h = 0;
+      }
+      return h * 60 + m;
+    };
+    return toMins(matches[1][1], matches[1][2], matches[1][3]) <= toMins(matches[0][1], matches[0][2], matches[0][3]);
+  }
+  return false;
+}
+
 export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
   user,
   date,
@@ -73,7 +93,10 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
 
-  const hours = Array.from({ length: 24 }, (_, i) => i);
+  const nightShiftMode = isNightShiftSchedule(user?.shift);
+  const hours = nightShiftMode
+    ? [...Array.from({ length: 12 }, (_, i) => i + 12), ...Array.from({ length: 12 }, (_, i) => i)]
+    : Array.from({ length: 24 }, (_, i) => i);
 
   // Group intervals by hour to populate top scrubber bar
   const hourlyActivity = hours.map((hour) => {
@@ -97,6 +120,8 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
       count: intervalsInHour.length
     };
   });
+
+  const selectedHourStat = selectedHour !== null ? hourlyActivity.find((h) => h.hour === selectedHour) : undefined;
 
   // Filter intervals based on selected hour and category
   const filteredIntervals = intervals.filter((inv) => {
@@ -513,13 +538,13 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
         /* CATEGORY FILTER BAR & INTERVALS LIST */
         <>
           {/* Hourly Breakdown Card when an hour block is selected */}
-          {selectedHour !== null && (
+          {selectedHour !== null && selectedHourStat && (
             <div className="bg-slate-900 text-white border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4 animate-fade-in">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-sky-400" />
                   <h4 className="text-sm font-black tracking-tight text-white">
-                    Selected Hour Breakdown — {hourlyActivity[selectedHour].label} ({selectedHour}:00 - {selectedHour}:59)
+                    Selected Hour Breakdown — {selectedHourStat.label} ({selectedHour}:00 - {selectedHour}:59)
                   </h4>
                 </div>
                 <button
@@ -533,15 +558,15 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                 <div className="bg-slate-800/80 p-3.5 rounded-xl border border-slate-700/80">
                   <span className="text-[10px] font-bold uppercase text-slate-400">Productive Work</span>
-                  <p className="text-lg font-black text-emerald-400 mt-0.5">{Math.round((hourlyActivity[selectedHour].activeSec || 0) / 60)} mins</p>
+                  <p className="text-lg font-black text-emerald-400 mt-0.5">{Math.round((selectedHourStat.activeSec || 0) / 60)} mins</p>
                 </div>
                 <div className="bg-slate-800/80 p-3.5 rounded-xl border border-slate-700/80">
                   <span className="text-[10px] font-bold uppercase text-slate-400">Breaks & Away Time</span>
-                  <p className="text-lg font-black text-amber-400 mt-0.5">{Math.round((hourlyActivity[selectedHour].breakSec || 0) / 60)} mins</p>
+                  <p className="text-lg font-black text-amber-400 mt-0.5">{Math.round((selectedHourStat.breakSec || 0) / 60)} mins</p>
                 </div>
                 <div className="bg-slate-800/80 p-3.5 rounded-xl border border-slate-700/80">
                   <span className="text-[10px] font-bold uppercase text-slate-400">Activity Sessions</span>
-                  <p className="text-lg font-black text-sky-400 mt-0.5">{hourlyActivity[selectedHour].count} Intervals</p>
+                  <p className="text-lg font-black text-sky-400 mt-0.5">{selectedHourStat.count} Intervals</p>
                 </div>
               </div>
 
@@ -564,7 +589,7 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
 
                 return (
                   <div className="pt-2 border-t border-slate-800">
-                    <span className="text-[11px] font-extrabold uppercase text-slate-400 tracking-wider">Software App Usage in Hour {hourlyActivity[selectedHour].label}</span>
+                    <span className="text-[11px] font-extrabold uppercase text-slate-400 tracking-wider">Software App Usage in Hour {selectedHourStat.label}</span>
                     <div className="flex flex-wrap gap-2 mt-2">
                       {appList.map(([app, mins]) => (
                         <span key={app} className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5">

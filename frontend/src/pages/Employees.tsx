@@ -33,6 +33,7 @@ export const Employees: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const [timelineData, setTimelineData] = useState<{
+    date?: string;
     user: any;
     attendance: any;
     intervals: TimelineInterval[];
@@ -396,7 +397,7 @@ export const Employees: React.FC = () => {
                     shift: selectedEmployee.shift,
                     status: selectedEmployee.status
                   }}
-                  date={selectedDate}
+                  date={timelineData?.date || selectedDate}
                   attendance={timelineData?.attendance}
                   intervals={timelineData?.intervals || []}
                   activityBlocks={timelineData?.activityBlocks || []}

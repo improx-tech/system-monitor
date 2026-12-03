@@ -7,6 +7,34 @@ export const COMPANY_TIMEZONE = process.env.APP_TIMEZONE || 'Asia/Kolkata';
 
 // IST is fixed UTC+05:30 (5 hours, 30 minutes = 330 minutes = 19,800,000 ms)
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const HALF_DAY_MS = 12 * 60 * 60 * 1000;
+
+function parseTimeToMinutes(hourStr: string, minStr: string, mer?: string): number {
+  let h = parseInt(hourStr, 10);
+  const m = parseInt(minStr, 10);
+  if (mer) {
+    const upper = mer.toUpperCase();
+    if (upper === 'PM' && h < 12) h += 12;
+    if (upper === 'AM' && h === 12) h = 0;
+  }
+  return h * 60 + m;
+}
+
+/**
+ * Returns true if the employee shift string crosses midnight (e.g., "6:30 PM to 3:30 AM" or "22:00 - 06:00").
+ */
+export function isNightShift(shift?: string | null): boolean {
+  if (!shift) return false;
+  if (/night/i.test(shift)) return true;
+
+  const matches = Array.from(shift.matchAll(/(\d{1,2}):(\d{2})\s*(AM|PM)?/gi));
+  if (matches.length >= 2) {
+    const startMins = parseTimeToMinutes(matches[0][1], matches[0][2], matches[0][3]);
+    const endMins = parseTimeToMinutes(matches[1][1], matches[1][2], matches[1][3]);
+    return endMins <= startMins;
+  }
+  return false;
+}
 
 /**
  * Returns YYYY-MM-DD string in the company timezone (Asia/Kolkata)
@@ -15,6 +43,39 @@ export function getCompanyTodayString(d: Date = new Date()): string {
   // Convert UTC timestamp to IST timestamp
   const istDate = new Date(d.getTime() + IST_OFFSET_MS);
   return istDate.toISOString().split('T')[0];
+}
+
+/**
+ * Shift-aware workday date (YYYY-MM-DD in IST):
+ * - Day shifts use the normal calendar date (00:00 -> 23:59 IST).
+ * - Night shifts (e.g. 6:30 PM to 3:30 AM) use a Noon-to-Noon workday (12:00 PM -> 11:59:59 AM next day IST)
+ *   so pre-midnight evening hours and post-midnight morning hours stay under the shift start date.
+ */
+export function getShiftDateString(d: Date = new Date(), shift?: string | null): string {
+  if (!isNightShift(shift)) {
+    return getCompanyTodayString(d);
+  }
+  const shifted = new Date(d.getTime() + IST_OFFSET_MS - HALF_DAY_MS);
+  return shifted.toISOString().split('T')[0];
+}
+
+/**
+ * Resolves the effective attendance date when a client queries a date (or defaults to today).
+ * Between 12:00 AM and 11:59 AM IST, requesting today's calendar date for a night-shift worker
+ * maps cleanly to their ongoing shift start date (yesterday).
+ */
+export function resolveEffectiveShiftDate(
+  requestedDate: string | undefined,
+  shift?: string | null,
+  asOf: Date = new Date()
+): string {
+  if (!requestedDate) {
+    return getShiftDateString(asOf, shift);
+  }
+  if (isNightShift(shift) && requestedDate === getCompanyTodayString(asOf)) {
+    return getShiftDateString(asOf, shift);
+  }
+  return requestedDate;
 }
 
 /**
@@ -38,6 +99,22 @@ export function getDayBounds(dateStr: string): { startOfDay: Date; endOfDay: Dat
   return {
     startOfDay: new Date(startOfDayMs),
     endOfDay: new Date(endOfDayMs)
+  };
+}
+
+/**
+ * Shift-aware day bounds:
+ * - Day shifts: 00:00:00.000 IST -> 23:59:59.999 IST
+ * - Night shifts: 12:00:00.000 PM IST on dateStr -> 11:59:59.999 AM IST on next calendar day
+ */
+export function getShiftDayBounds(dateStr: string, shift?: string | null): { startOfDay: Date; endOfDay: Date } {
+  const { startOfDay, endOfDay } = getDayBounds(dateStr);
+  if (!isNightShift(shift)) {
+    return { startOfDay, endOfDay };
+  }
+  return {
+    startOfDay: new Date(startOfDay.getTime() + HALF_DAY_MS),
+    endOfDay: new Date(endOfDay.getTime() + HALF_DAY_MS)
   };
 }
 
@@ -79,15 +156,18 @@ export function sanitizeAttendanceTimes(att: {
   totalIdleSeconds?: number | null;
   manualPauseSeconds?: number | null;
   totalWorkSeconds?: number | null;
-}, asOf: Date = new Date()) {
+  shift?: string | null;
+  user?: { shift?: string | null };
+}, asOf: Date = new Date(), shift?: string | null) {
+  const effectiveShift = shift ?? att.shift ?? att.user?.shift ?? null;
   const clockInMs = new Date(att.clockInAt).getTime();
   let endMs = asOf.getTime();
 
   if (att.clockOutAt) {
     endMs = new Date(att.clockOutAt).getTime();
   } else if (att.date) {
-    const bounds = getDayBounds(att.date);
-    // If shift belongs to a prior calendar date and clockOutAt was missing, clamp to that day's 23:59:59 IST
+    const bounds = getShiftDayBounds(att.date, effectiveShift);
+    // If shift belongs to a prior workday window and clockOutAt was missing, clamp to that shift's end
     if (bounds.endOfDay.getTime() < endMs) {
       endMs = bounds.endOfDay.getTime();
     }
@@ -111,7 +191,7 @@ export function sanitizeAttendanceTimes(att: {
   const maxRemainingForBreaks = Math.max(0, maxAllowedSeconds - active);
   const combinedBreaks = idle + pause;
 
-  const isOpenTodayShift = !att.clockOutAt && (!att.date || att.date === getCompanyTodayString(asOf));
+  const isOpenTodayShift = !att.clockOutAt && (!att.date || att.date === getShiftDateString(asOf, effectiveShift));
 
   if (combinedBreaks > maxRemainingForBreaks) {
     if (combinedBreaks > 0) {
