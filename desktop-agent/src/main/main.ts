@@ -5,7 +5,7 @@ import { OfflineQueue } from '../storage/offlineQueue';
 import { SyncService } from '../api/syncService';
 import { ScreenshotEngine } from '../tracking/screenshotEngine';
 import { NativeTrackerSupervisor, TrackerSample } from '../tracking/activeWindow';
-import { AutoUpdateManager } from '../tracking/autoUpdater';
+import { AutoUpdateManager, UpdateStatusState } from '../tracking/autoUpdater';
 
 class AgentApplication {
   private mainWindow: BrowserWindow | null = null;
@@ -47,6 +47,7 @@ class AgentApplication {
   private isQuitting = false;
   private logoutCompletedOnQuit = false;
   private pendingUpdateApplyTimer: NodeJS.Timeout | null = null;
+  private updateSnoozedUntil = 0;
   private pendingAutoResume: {
     wasTracking: boolean;
     isPaused: boolean;
@@ -62,7 +63,11 @@ class AgentApplication {
     this.syncService = new SyncService(this.serverUrl, this.offlineQueue);
     this.screenshotEngine = new ScreenshotEngine();
     this.tracker = new NativeTrackerSupervisor(this.idleThresholdMinutes);
-    this.autoUpdater = new AutoUpdateManager(this.serverUrl, (version) => this.handleUpdateReady(version));
+    this.autoUpdater = new AutoUpdateManager(
+      this.serverUrl,
+      (version) => this.handleUpdateReady(version),
+      (state) => this.notifyUpdateStatus(state)
+    );
 
     const userDataPath = app ? app.getPath('userData') : path.join(process.env.APPDATA || '.', 'ImproxAgent');
     if (!fs.existsSync(userDataPath)) {
@@ -400,7 +405,7 @@ class AgentApplication {
         );
 
     this.tray = new Tray(icon);
-    const appVer = app ? app.getVersion() : '1.0.5';
+    const appVer = app ? app.getVersion() : '1.0.6';
     this.tray.setToolTip(`Improx Monitoring Agent v${appVer}`);
     this.updateTrayMenu();
 
@@ -425,7 +430,7 @@ class AgentApplication {
         : '🟢 Tracking (Active)'
       : '🔴 Paused';
 
-    const appVer = app ? app.getVersion() : '1.0.5';
+    const appVer = app ? app.getVersion() : '1.0.6';
     const contextMenu = Menu.buildFromTemplate([
       { label: `Improx Monitoring v${appVer}`, enabled: false },
       { label: 'Employee: ' + employeeName, enabled: false },
@@ -507,8 +512,20 @@ class AgentApplication {
     }
   }
 
+  private notifyUpdateStatus(state: UpdateStatusState) {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send('update-status-changed', state);
+    }
+  }
+
   private handleUpdateReady(version: string) {
     if (this.isApplyingUpdate || !this.autoUpdater.hasPendingUpdate()) return;
+
+    const status = this.autoUpdater.getStatus();
+    if (!status.mandatory && this.updateSnoozedUntil > Date.now()) {
+      console.log(`⏸️ Update v${version} ready, snoozed until user triggers or next break/exit.`);
+      return;
+    }
 
     // Apply immediately if user is in standby, paused, or currently idle; otherwise schedule within 45s
     if (!this.isTracking || this.isPaused || this.lastSample?.isIdle) {
@@ -690,7 +707,7 @@ class AgentApplication {
         totalIdleSeconds: this.totalIdleSeconds,
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
         idleHoursFormatted: this.formatSeconds(this.totalIdleSeconds),
-        appVersion: app ? app.getVersion() : '1.0.5',
+        appVersion: app ? app.getVersion() : '1.0.6',
         userSettings: this.userSettings
       });
     }
@@ -763,7 +780,7 @@ class AgentApplication {
         serverUrl: this.serverUrl,
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
         idleHoursFormatted: this.formatSeconds(this.totalIdleSeconds),
-        appVersion: app ? app.getVersion() : '1.0.5',
+        appVersion: app ? app.getVersion() : '1.0.6',
         userSettings: this.userSettings,
         teamSettings: {
           screenshotsPerHour: Math.round(60 / this.screenshotIntervalMinutes),
@@ -845,6 +862,37 @@ class AgentApplication {
       }
       this.saveConfig();
       this.notifyUIState();
+      return { success: true };
+    });
+
+    ipcMain.handle('get-update-status', () => {
+      return this.autoUpdater.getStatus();
+    });
+
+    ipcMain.handle('check-for-updates', async () => {
+      await this.autoUpdater.checkForUpdates(true);
+      return this.autoUpdater.getStatus();
+    });
+
+    ipcMain.handle('install-pending-update', async () => {
+      if (this.autoUpdater.hasPendingUpdate()) {
+        this.applyPendingUpdateAndRestart('user-clicked-update');
+        return { started: true, status: this.autoUpdater.getStatus() };
+      }
+      const downloaded = await this.autoUpdater.checkForUpdates(true);
+      if (downloaded && this.autoUpdater.hasPendingUpdate()) {
+        this.applyPendingUpdateAndRestart('user-clicked-update');
+        return { started: true, status: this.autoUpdater.getStatus() };
+      }
+      return { started: false, status: this.autoUpdater.getStatus() };
+    });
+
+    ipcMain.handle('snooze-update', () => {
+      this.updateSnoozedUntil = Date.now() + 30 * 60 * 1000;
+      if (this.pendingUpdateApplyTimer) {
+        clearTimeout(this.pendingUpdateApplyTimer);
+        this.pendingUpdateApplyTimer = null;
+      }
       return { success: true };
     });
 
@@ -1002,7 +1050,7 @@ class AgentApplication {
         this.totalIdleSeconds = res.totalIdleSeconds;
       }
       if (res.latestVersion) {
-        this.autoUpdater.notifyServerVersion(res.latestVersion);
+        this.autoUpdater.notifyServerVersion(res.latestVersion, res.minRequiredVersion);
       }
     }
 

@@ -1438,7 +1438,7 @@ input:checked + .slider:before {
             <span id="btnText">Sign In & Connect</span>
             <div id="btnSpinner" class="spinner hidden"></div>
           </button>
-          <div id="loginVersionBadge" style="text-align: center; margin-top: 12px; font-size: 11px; font-weight: 700; color: #64748b;">Desktop Agent v1.0.5</div>
+          <div id="loginVersionBadge" style="text-align: center; margin-top: 12px; font-size: 11px; font-weight: 700; color: #64748b;">Desktop Agent v1.0.6</div>
         </form>
       </div>
     </div>
@@ -1495,6 +1495,10 @@ input:checked + .slider:before {
 
         <!-- SIDEBAR BOTTOM ACTIONS -->
         <div class="sidebar-bottom">
+          <button type="button" id="btnOpenUpdateModal" class="sidebar-btn-action hidden" style="background: #fef3c7; border-color: #f59e0b; color: #92400e; font-weight: 800; margin-bottom: 6px;">
+            <span class="action-icon">🚀</span>
+            <span id="sidebarUpdateLabel">Update Available</span>
+          </button>
           <button type="button" id="btnOpenSettings" class="sidebar-btn-action">
             <span class="action-icon">⚙️</span>
             <span>Settings</span>
@@ -1504,7 +1508,7 @@ input:checked + .slider:before {
             <span>Clock Out for Today</span>
           </button>
           <div id="sidebarVersionBadge" style="text-align: center; margin-top: 8px; padding: 5px 8px; border-radius: 8px; background: #f1f5f9; border: 1px solid #e2e8f0; font-size: 11px; font-weight: 800; color: #475569; letter-spacing: 0.3px;">
-            Agent Version: v1.0.5
+            Agent Version: v1.0.6
           </div>
         </div>
       </aside>
@@ -1787,7 +1791,7 @@ input:checked + .slider:before {
     <div id="settingsModal" class="modal-overlay hidden">
       <div class="settings-dialog">
         <div class="settings-dialog-header">
-          <span>Agent Preferences <small id="settingsVersionBadge" style="font-size: 11px; color: #0284c7; margin-left: 6px; font-weight: 800;">v1.0.5</small></span>
+          <span>Agent Preferences <small id="settingsVersionBadge" style="font-size: 11px; color: #0284c7; margin-left: 6px; font-weight: 800;">v1.0.6</small></span>
           <button type="button" id="btnCloseSettings" class="close-btn">✕</button>
         </div>
         <div class="settings-dialog-body">
@@ -1822,6 +1826,14 @@ input:checked + .slider:before {
               <input type="checkbox" id="chkMinimizeTray" checked>
               <span class="slider"></span>
             </label>
+          </div>
+
+          <div class="settings-option" style="margin-top: 4px; padding-top: 12px; border-top: 1px solid #e2e8f0;">
+            <div class="option-text">
+              <span class="option-title">Software Updates</span>
+              <span class="option-desc" id="settingsUpdateStatus">Up to date</span>
+            </div>
+            <button type="button" id="btnCheckUpdates" class="btn-cancel" style="padding: 6px 12px; font-size: 11px; font-weight: 800;">Check for Updates</button>
           </div>
         </div>
 
@@ -1867,6 +1879,37 @@ input:checked + .slider:before {
         <div class="settings-dialog-footer">
           <button type="button" id="btnConfirmPause" class="btn-save">Confirm Break</button>
           <button type="button" id="btnCancelPause" class="btn-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. SOFTWARE UPDATE MODAL -->
+    <div id="updateModal" class="modal-overlay hidden">
+      <div class="settings-dialog" style="max-width: 420px;">
+        <div class="settings-dialog-header">
+          <span>Software Update <small id="updateModalVersionBadge" style="font-size: 11px; color: #0284c7; margin-left: 6px; font-weight: 800;"></small></span>
+          <button type="button" id="btnCloseUpdateModal" class="close-btn">✕</button>
+        </div>
+        <div class="settings-dialog-body" style="gap: 12px;">
+          <p id="updateModalMessage" style="margin: 0; font-size: 13px; color: #334155; font-weight: 600; line-height: 1.5;">
+            A new version of Improx Monitoring System is available.
+          </p>
+          <div id="updateProgressContainer" class="hidden" style="background: #f1f5f9; border-radius: 10px; padding: 10px 12px; border: 1px solid #e2e8f0;">
+            <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 6px;">
+              <span id="updateProgressLabel">Downloading update...</span>
+              <span id="updateProgressPct">0%</span>
+            </div>
+            <div style="width: 100%; height: 8px; background: #cbd5e1; border-radius: 999px; overflow: hidden;">
+              <div id="updateProgressFill" style="width: 0%; height: 100%; background: #0284c7; transition: width 0.2s ease;"></div>
+            </div>
+          </div>
+          <p style="margin: 0; font-size: 11px; color: #64748b;">
+            Your saved login and active task will resume automatically after restarting.
+          </p>
+        </div>
+        <div class="settings-dialog-footer">
+          <button type="button" id="btnUpdateNow" class="btn-save">🚀 Update Now</button>
+          <button type="button" id="btnUpdateLater" class="btn-cancel">Later</button>
         </div>
       </div>
     </div>
