@@ -1745,8 +1745,164 @@ if (ipcRenderer) {
   });
 }
 
+// -------------------------------------------------------------
+// IN-APP SOFTWARE UPDATE POPUP & SETTINGS CHECK
+// -------------------------------------------------------------
+const updateModal = document.getElementById('updateModal');
+const updateModalVersionBadge = document.getElementById('updateModalVersionBadge');
+const updateModalMessage = document.getElementById('updateModalMessage');
+const updateProgressContainer = document.getElementById('updateProgressContainer');
+const updateProgressLabel = document.getElementById('updateProgressLabel');
+const updateProgressPct = document.getElementById('updateProgressPct');
+const updateProgressFill = document.getElementById('updateProgressFill');
+const btnUpdateNow = document.getElementById('btnUpdateNow');
+const btnUpdateLater = document.getElementById('btnUpdateLater');
+const btnCloseUpdateModal = document.getElementById('btnCloseUpdateModal');
+const btnOpenUpdateModal = document.getElementById('btnOpenUpdateModal');
+const sidebarUpdateLabel = document.getElementById('sidebarUpdateLabel');
+const btnCheckUpdates = document.getElementById('btnCheckUpdates');
+const settingsUpdateStatus = document.getElementById('settingsUpdateStatus');
+
+let promptShownForVersion = null;
+let lastUpdateState = null;
+
+function applyUpdateStatusUI(uState, forceShowModal = false) {
+  if (!uState) return;
+  lastUpdateState = uState;
+
+  const hasUpdate = Boolean(
+    uState.availableVersion &&
+    ['available', 'downloading', 'verifying', 'ready', 'error'].includes(uState.status)
+  );
+
+  if (btnOpenUpdateModal) {
+    if (hasUpdate) {
+      btnOpenUpdateModal.classList.remove('hidden');
+      if (sidebarUpdateLabel) {
+        sidebarUpdateLabel.textContent = uState.status === 'ready'
+          ? `Restart & Update v${uState.availableVersion}`
+          : `Update v${uState.availableVersion}`;
+      }
+    } else {
+      btnOpenUpdateModal.classList.add('hidden');
+    }
+  }
+
+  if (settingsUpdateStatus) {
+    if (uState.status === 'checking') settingsUpdateStatus.textContent = 'Checking for updates...';
+    else if (uState.status === 'up-to-date') settingsUpdateStatus.textContent = `Up to date (v${uState.currentVersion})`;
+    else if (hasUpdate) settingsUpdateStatus.textContent = `Update v${uState.availableVersion} available`;
+    else if (uState.status === 'error') settingsUpdateStatus.textContent = uState.message || 'Check failed';
+    else settingsUpdateStatus.textContent = `Current: v${uState.currentVersion}`;
+  }
+
+  if (btnCheckUpdates) {
+    btnCheckUpdates.disabled = uState.status === 'checking' || uState.status === 'downloading' || uState.status === 'verifying';
+    btnCheckUpdates.textContent = uState.status === 'checking' ? 'Checking...' : 'Check for Updates';
+  }
+
+  if (!hasUpdate) return;
+
+  if (updateModalVersionBadge) {
+    updateModalVersionBadge.textContent = `v${uState.availableVersion}`;
+  }
+  if (updateModalMessage) {
+    updateModalMessage.textContent = uState.message || `Desktop Agent v${uState.availableVersion} is available.`;
+  }
+
+  if (updateProgressContainer && updateProgressFill && updateProgressPct && updateProgressLabel) {
+    if (uState.status === 'downloading' || uState.status === 'verifying' || uState.status === 'ready') {
+      const pct = uState.status === 'downloading' ? (uState.progress || 0) : 100;
+      updateProgressContainer.classList.remove('hidden');
+      updateProgressFill.style.width = `${pct}%`;
+      updateProgressPct.textContent = `${pct}%`;
+      updateProgressLabel.textContent = uState.status === 'verifying'
+        ? 'Verifying installer integrity...'
+        : uState.status === 'ready'
+        ? 'Verified & ready to install'
+        : 'Downloading update...';
+    } else {
+      updateProgressContainer.classList.add('hidden');
+    }
+  }
+
+  if (btnUpdateNow) {
+    const busy = uState.status === 'downloading' || uState.status === 'verifying';
+    btnUpdateNow.disabled = busy;
+    btnUpdateNow.textContent = busy
+      ? '⏳ Preparing Update...'
+      : uState.status === 'ready'
+      ? `🚀 Restart & Update to v${uState.availableVersion}`
+      : `🚀 Update to v${uState.availableVersion}`;
+  }
+
+  const isMandatory = !!uState.mandatory;
+  if (btnUpdateLater) btnUpdateLater.classList.toggle('hidden', isMandatory);
+  if (btnCloseUpdateModal) btnCloseUpdateModal.classList.toggle('hidden', isMandatory);
+
+  const isFirstPromptForVersion = uState.availableVersion && promptShownForVersion !== uState.availableVersion;
+  if (updateModal && (forceShowModal || isMandatory || isFirstPromptForVersion)) {
+    promptShownForVersion = uState.availableVersion;
+    updateModal.classList.remove('hidden');
+  }
+}
+
+if (btnOpenUpdateModal) {
+  btnOpenUpdateModal.addEventListener('click', () => {
+    if (updateModal) updateModal.classList.remove('hidden');
+    if (lastUpdateState) applyUpdateStatusUI(lastUpdateState, true);
+  });
+}
+
+if (btnCheckUpdates) {
+  btnCheckUpdates.addEventListener('click', async () => {
+    if (!ipcRenderer) return;
+    if (settingsUpdateStatus) settingsUpdateStatus.textContent = 'Checking for updates...';
+    btnCheckUpdates.disabled = true;
+    try {
+      const status = await ipcRenderer.invoke('check-for-updates');
+      applyUpdateStatusUI(status, true);
+    } catch (e) {
+      if (settingsUpdateStatus) settingsUpdateStatus.textContent = 'Failed to check for updates';
+    } finally {
+      btnCheckUpdates.disabled = false;
+    }
+  });
+}
+
+if (btnUpdateNow) {
+  btnUpdateNow.addEventListener('click', async () => {
+    if (!ipcRenderer) return;
+    btnUpdateNow.disabled = true;
+    btnUpdateNow.textContent = '⏳ Starting Update...';
+    try {
+      const res = await ipcRenderer.invoke('install-pending-update');
+      if (res && res.status) applyUpdateStatusUI(res.status, true);
+    } catch (e) {
+      btnUpdateNow.disabled = false;
+    }
+  });
+}
+
+function dismissUpdateModal() {
+  if (lastUpdateState && lastUpdateState.mandatory) return;
+  if (updateModal) updateModal.classList.add('hidden');
+  if (ipcRenderer) ipcRenderer.invoke('snooze-update').catch(() => {});
+}
+
+if (btnUpdateLater) btnUpdateLater.addEventListener('click', dismissUpdateModal);
+if (btnCloseUpdateModal) btnCloseUpdateModal.addEventListener('click', dismissUpdateModal);
+
 // On initial app launch: Immediately check if user is already logged in for 0ms instant dashboard display
 if (ipcRenderer) {
+  ipcRenderer.on('update-status-changed', (event, uState) => {
+    applyUpdateStatusUI(uState, false);
+  });
+
+  ipcRenderer.invoke('get-update-status').then((uState) => {
+    if (uState) applyUpdateStatusUI(uState, false);
+  }).catch(() => {});
+
   ipcRenderer.invoke('get-agent-state').then((state) => {
     if (state && state.appVersion) updateVersionBadges(state.appVersion);
     if (state && state.user) {
