@@ -4,7 +4,7 @@ import { prisma } from '../config/prisma';
 import { resolveAppInfo } from '../config/appCategories';
 import { socketService } from '../services/socketService';
 import { config } from '../config/environment';
-import { getCompanyTodayString, getDayBounds, sanitizeAttendanceTimes } from '../utils/timeZone';
+import { getCompanyTodayString, getDayBounds, getShiftDateString, getShiftDayBounds, sanitizeAttendanceTimes } from '../utils/timeZone';
 import path from 'path';
 
 export interface ActivityBatchItem {
@@ -52,9 +52,15 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       isCatchUp?: boolean;
     };
 
+    const now = new Date();
+    const userRecord = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { lastActiveAt: true, shift: true }
+    });
+    const userShift = userRecord?.shift || null;
+
     if (!activities || !Array.isArray(activities) || activities.length === 0) {
       if (isPaused || currentStatus) {
-        const now = new Date();
         const userStatus = isPaused ? 'PAUSED' : (currentStatus || 'ONLINE');
         await prisma.user.update({
           where: { id: userId },
@@ -71,11 +77,11 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
           pauseComment: isPaused ? (pauseComment || null) : null,
           lastActiveAt: now
         });
-        const todayStr = getCompanyTodayString(now);
+        const todayStr = getShiftDateString(now, userShift);
         const latestAtt = await prisma.attendance.findUnique({
           where: { userId_date: { userId, date: todayStr } }
         });
-        const sanitized = latestAtt ? sanitizeAttendanceTimes(latestAtt, now) : { totalActiveSeconds: 0, totalIdleSeconds: 0, manualPauseSeconds: 0, combinedBreakSeconds: 0, totalWorkSeconds: 0 };
+        const sanitized = latestAtt ? sanitizeAttendanceTimes(latestAtt, now, userShift) : { totalActiveSeconds: 0, totalIdleSeconds: 0, manualPauseSeconds: 0, combinedBreakSeconds: 0, totalWorkSeconds: 0 };
         return res.status(200).json({
           success: true,
           message: 'Status updated',
@@ -89,8 +95,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       return res.status(400).json({ success: false, message: 'Invalid or empty activity batch' });
     }
 
-    const now = new Date();
-    const todayCompany = getCompanyTodayString(now);
+    const todayCompany = getShiftDateString(now, userShift);
 
     // Deduplicate incoming activity batch against existing logs in database
     const timestamps = activities
@@ -226,7 +231,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
 
       const duration = item.durationSeconds || 5;
       const itemRecordTime = item.recordedAt ? new Date(item.recordedAt) : now;
-      const itemDate = getCompanyTodayString(itemRecordTime);
+      const itemDate = getShiftDateString(itemRecordTime, userShift);
 
       if (!dateGroups[itemDate]) {
         dateGroups[itemDate] = { active: 0, idle: 0, pause: 0, minTime: itemRecordTime, maxTime: itemRecordTime };
@@ -265,18 +270,13 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       };
     });
 
-    // Auto-detect and credit unrecorded offline / sleep gaps (>90s) between last active time and current batch
-    const userRecord = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { lastActiveAt: true }
-    });
-
+    // Auto-detect and credit unrecorded offline / sleep gaps (>60s) between last active time and current batch
     const hasIncomingBreakRecord = filteredActivities.some(
       a => (a.appName === 'Break' || a.isIdle) && (a.durationSeconds || 0) > 60
     );
 
     if (userRecord?.lastActiveAt && !hasIncomingBreakRecord && !isCatchUp) {
-      const todayBounds = getDayBounds(todayCompany);
+      const todayBounds = getShiftDayBounds(todayCompany, userShift);
       const effectiveStartMs = Math.max(userRecord.lastActiveAt.getTime(), todayBounds.startOfDay.getTime());
       const gapTotalSec = Math.floor((now.getTime() - effectiveStartMs) / 1000);
       const incomingBatchDuration = filteredActivities.reduce((sum, a) => sum + (a.durationSeconds || 30), 0);
@@ -362,7 +362,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
             totalActiveSeconds: stats.active,
             totalIdleSeconds: stats.idle,
             manualPauseSeconds: stats.pause
-          }, now);
+          }, now, userShift);
 
           if (dateKey === todayCompany) {
             updatedTodaySanitized = sanitized;
@@ -385,7 +385,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         } else {
           // Only reopen a clocked-out today shift if incoming activity was recorded strictly AFTER clockOutAt
           // (so an in-flight batch sent right before Clock Out never undoes Clock Out).
-          const todayStr = getCompanyTodayString(now);
+          const todayStr = getShiftDateString(now, userShift);
           const hasActivityAfterClockOut =
             !existingAtt.clockOutAt || stats.maxTime.getTime() > existingAtt.clockOutAt.getTime();
           const shouldReopenShift = !isCatchUp && (dateKey === todayStr) && hasActivityAfterClockOut;
@@ -406,7 +406,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
             totalActiveSeconds: rawActive,
             totalIdleSeconds: rawIdle,
             manualPauseSeconds: rawPause
-          }, now);
+          }, now, userShift);
 
           if (dateKey === todayCompany) {
             updatedTodaySanitized = sanitized;
@@ -492,7 +492,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         where: { userId_date: { userId, date: todayCompany } }
       });
       sanitizedAtt = todayAtt
-        ? sanitizeAttendanceTimes(todayAtt, now)
+        ? sanitizeAttendanceTimes(todayAtt, now, userShift)
         : { totalActiveSeconds: 0, totalIdleSeconds: 0, manualPauseSeconds: 0, combinedBreakSeconds: 0, totalWorkSeconds: 0 };
     }
 

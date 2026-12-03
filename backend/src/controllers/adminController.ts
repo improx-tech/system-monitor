@@ -7,7 +7,14 @@ import { exec } from 'child_process';
 import { prisma } from '../config/prisma';
 import { config } from '../config/environment';
 import { extractYouTubeVideoTitle } from '../config/appCategories';
-import { getCompanyTodayString, getDayBounds, sanitizeAttendanceTimes } from '../utils/timeZone';
+import {
+  getCompanyTodayString,
+  getDayBounds,
+  getShiftDateString,
+  getShiftDayBounds,
+  resolveEffectiveShiftDate,
+  sanitizeAttendanceTimes
+} from '../utils/timeZone';
 import { socketService } from '../services/socketService';
 
 // Dashboard Overview Statistics
@@ -32,11 +39,14 @@ export async function getDashboardStats(req: Request, res: Response) {
       where: {
         date: requestedDate,
         user: { role: 'EMPLOYEE', isActive: true }
+      },
+      include: {
+        user: { select: { shift: true } }
       }
     });
 
     const now = new Date();
-    const sanitizedAttendances = dateAttendances.map(a => sanitizeAttendanceTimes(a, now));
+    const sanitizedAttendances = dateAttendances.map(a => sanitizeAttendanceTimes(a, now, a.user?.shift));
 
     const totalActiveSecondsToday = sanitizedAttendances.reduce((sum, a) => sum + a.totalActiveSeconds, 0);
     const totalIdleSecondsToday = sanitizedAttendances.reduce((sum, a) => sum + a.combinedBreakSeconds, 0);
@@ -131,7 +141,11 @@ export async function getDashboardStats(req: Request, res: Response) {
 // Employee Management CRUD
 export async function getEmployees(req: Request, res: Response) {
   try {
-    const today = getCompanyTodayString();
+    const now = new Date();
+    const dayToday = getCompanyTodayString(now);
+    const nightToday = getShiftDateString(now, '6:30 PM to 3:30 AM');
+    const activeDates = Array.from(new Set([dayToday, nightToday]));
+
     const employees = await prisma.user.findMany({
       where: { role: 'EMPLOYEE', isActive: true },
       select: {
@@ -147,8 +161,9 @@ export async function getEmployees(req: Request, res: Response) {
         currentDomain: true,
         createdAt: true,
         attendances: {
-          where: { date: today },
+          where: { date: { in: activeDates } },
           select: {
+            date: true,
             clockInAt: true,
             clockOutAt: true,
             totalActiveSeconds: true,
@@ -161,9 +176,9 @@ export async function getEmployees(req: Request, res: Response) {
       orderBy: [{ status: 'asc' }, { name: 'asc' }]
     });
 
-    const now = new Date();
     const formatted = employees.map(emp => {
-      const att = emp.attendances[0];
+      const empShiftDate = getShiftDateString(now, emp.shift);
+      const att = emp.attendances.find(a => a.date === empShiftDate);
       let activeSec = 0;
       let idleSec = 0;
       let pauseSec = 0;
@@ -171,7 +186,7 @@ export async function getEmployees(req: Request, res: Response) {
       let totalWorkSec = 0;
 
       if (att) {
-        const sanitized = sanitizeAttendanceTimes(att, now);
+        const sanitized = sanitizeAttendanceTimes(att, now, emp.shift);
         activeSec = sanitized.totalActiveSeconds;
         idleSec = sanitized.totalIdleSeconds;
         pauseSec = sanitized.manualPauseSeconds;
@@ -188,6 +203,7 @@ export async function getEmployees(req: Request, res: Response) {
         email: emp.email,
         department: emp.department,
         shift: emp.shift,
+        activeShiftDate: empShiftDate,
         status: effectiveStatus,
         lastActiveAt: emp.lastActiveAt,
         currentApp: isClockedOut ? null : emp.currentApp,
@@ -433,12 +449,13 @@ export async function resetEmployeeDay(req: Request, res: Response) {
   try {
     const { id } = req.params;
     const { date } = req.body || req.query;
-    const targetDate = (date as string) || getCompanyTodayString();
 
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user) {
       return res.status(404).json({ success: false, message: 'Employee not found' });
     }
+
+    const targetDate = resolveEffectiveShiftDate(date as string | undefined, user.shift);
 
     // 1. Delete attendance record for the date
     await prisma.attendance.deleteMany({
@@ -448,8 +465,8 @@ export async function resetEmployeeDay(req: Request, res: Response) {
       }
     });
 
-    // 2. Delete activity logs for the date
-    const { startOfDay, endOfDay } = getDayBounds(targetDate);
+    // 2. Delete activity logs for the shift window
+    const { startOfDay, endOfDay } = getShiftDayBounds(targetDate, user.shift);
     await prisma.activityLog.deleteMany({
       where: {
         userId: id,
@@ -513,7 +530,11 @@ export async function resetEmployeeDay(req: Request, res: Response) {
 // Real-Time Live Grid Data
 export async function getRealtimeGrid(req: Request, res: Response) {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const dayToday = getCompanyTodayString(now);
+    const nightToday = getShiftDateString(now, '6:30 PM to 3:30 AM');
+    const activeDates = Array.from(new Set([dayToday, nightToday]));
+
     const employees = await prisma.user.findMany({
       where: { role: 'EMPLOYEE', isActive: true },
       select: {
@@ -521,6 +542,7 @@ export async function getRealtimeGrid(req: Request, res: Response) {
         name: true,
         email: true,
         department: true,
+        shift: true,
         status: true,
         pauseReason: true,
         pauseComment: true,
@@ -530,8 +552,9 @@ export async function getRealtimeGrid(req: Request, res: Response) {
         currentTitle: true,
         currentDomain: true,
         attendances: {
-          where: { date: today },
+          where: { date: { in: activeDates } },
           select: {
+            date: true,
             clockInAt: true,
             clockOutAt: true,
             totalActiveSeconds: true,
@@ -556,11 +579,11 @@ export async function getRealtimeGrid(req: Request, res: Response) {
       orderBy: [{ status: 'asc' }, { name: 'asc' }]
     });
 
-    const now = new Date();
     const grid = employees.map(emp => {
-      const att = emp.attendances[0];
+      const empShiftDate = getShiftDateString(now, emp.shift);
+      const att = emp.attendances.find(a => a.date === empShiftDate);
       const latestScreen = emp.screenshots[0];
-      const sanitized = att ? sanitizeAttendanceTimes(att, now) : { totalActiveSeconds: 0, combinedBreakSeconds: 0 };
+      const sanitized = att ? sanitizeAttendanceTimes(att, now, emp.shift) : { totalActiveSeconds: 0, combinedBreakSeconds: 0 };
       const isClockedOut = !!att?.clockOutAt && emp.status === 'OFFLINE';
       return {
         id: emp.id,
@@ -592,10 +615,14 @@ export async function getRealtimeGrid(req: Request, res: Response) {
 export async function getScreenshots(req: Request, res: Response) {
   try {
     const { userId, date } = req.query as { userId?: string; date?: string };
-    const queryDate = date || new Date().toISOString().split('T')[0];
+    let targetShift: string | null = null;
+    if (userId) {
+      const targetUser = await prisma.user.findUnique({ where: { id: userId }, select: { shift: true } });
+      targetShift = targetUser?.shift || null;
+    }
 
-    const startOfDay = new Date(queryDate + 'T00:00:00.000Z');
-    const endOfDay = new Date(queryDate + 'T23:59:59.999Z');
+    const queryDate = resolveEffectiveShiftDate(date, targetShift);
+    const { startOfDay, endOfDay } = getShiftDayBounds(queryDate, targetShift);
 
     const whereClause: any = {
       takenAt: { gte: startOfDay, lte: endOfDay },
@@ -888,7 +915,8 @@ export function reconcileTimelineBreaks(
   attendance: { date?: string; clockInAt?: Date | string | null; clockOutAt?: Date | string | null } | null | undefined,
   sanitizedAtt: { combinedBreakSeconds: number } | null | undefined,
   asOf: Date = new Date(),
-  userStatus?: string
+  userStatus?: string,
+  shift?: string | null
 ) {
   if (!attendance?.clockInAt || !sanitizedAtt || sanitizedAtt.combinedBreakSeconds < 0) {
     return intervals;
@@ -940,7 +968,7 @@ export function reconcileTimelineBreaks(
 
   let shiftEndMs = attendance.clockOutAt ? new Date(attendance.clockOutAt).getTime() : asOf.getTime();
   if (!attendance.clockOutAt && attendance.date) {
-    const bounds = getDayBounds(attendance.date);
+    const bounds = getShiftDayBounds(attendance.date, shift);
     if (bounds.endOfDay.getTime() < shiftEndMs) {
       shiftEndMs = bounds.endOfDay.getTime();
     }
@@ -950,7 +978,7 @@ export function reconcileTimelineBreaks(
   }
 
   const isOpenTodayShift =
-    !attendance.clockOutAt && (!attendance.date || attendance.date === getCompanyTodayString(asOf));
+    !attendance.clockOutAt && (!attendance.date || attendance.date === getShiftDateString(asOf, shift));
 
   const sorted = [...intervals].sort(
     (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
@@ -1093,14 +1121,20 @@ export async function getActivityTimeline(req: Request, res: Response) {
       return res.status(400).json({ success: false, message: 'userId is required' });
     }
 
-    const queryDate = date || getCompanyTodayString();
-    const { startOfDay, endOfDay } = getDayBounds(queryDate);
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, name: true, email: true, department: true, shift: true, currentTask: true, status: true }
+    });
 
-    const [user, logs, attendance, screenshots, offlineTimes] = await Promise.all([
-      prisma.user.findUnique({
-        where: { id: userId },
-        select: { id: true, name: true, email: true, department: true, shift: true, currentTask: true, status: true }
-      }),
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const now = new Date();
+    const queryDate = resolveEffectiveShiftDate(date, user.shift, now);
+    const { startOfDay, endOfDay } = getShiftDayBounds(queryDate, user.shift);
+
+    const [logs, attendance, screenshots, offlineTimes] = await Promise.all([
       prisma.activityLog.findMany({
         where: {
           userId,
@@ -1128,15 +1162,10 @@ export async function getActivityTimeline(req: Request, res: Response) {
       })
     ]);
 
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
-
     const rawIntervals = buildTimelineIntervals(logs, screenshots, offlineTimes);
 
-    const now = new Date();
-    const sanitizedAtt = attendance ? sanitizeAttendanceTimes(attendance, now) : null;
-    const intervals = reconcileTimelineBreaks(rawIntervals, attendance, sanitizedAtt, now, user?.status);
+    const sanitizedAtt = attendance ? sanitizeAttendanceTimes(attendance, now, user.shift) : null;
+    const intervals = reconcileTimelineBreaks(rawIntervals, attendance, sanitizedAtt, now, user?.status, user.shift);
 
     return res.status(200).json({
       success: true,
@@ -1293,7 +1322,7 @@ export async function getTimesheets(req: Request, res: Response) {
 
     const now = new Date();
     const formatted = attendances.map(a => {
-      const sanitized = sanitizeAttendanceTimes(a, now);
+      const sanitized = sanitizeAttendanceTimes(a, now, a.user?.shift);
       const activeHours = parseFloat((sanitized.totalActiveSeconds / 3600).toFixed(2));
       const idleHours = parseFloat((sanitized.combinedBreakSeconds / 3600).toFixed(2));
       const totalHours = parseFloat((sanitized.totalWorkSeconds / 3600).toFixed(2));

@@ -1,6 +1,6 @@
 import { prisma } from '../config/prisma';
 import { socketService } from './socketService';
-import { sanitizeAttendanceTimes, getCompanyTodayString } from '../utils/timeZone';
+import { sanitizeAttendanceTimes, getCompanyTodayString, getShiftDateString } from '../utils/timeZone';
 
 export function shouldAutoHealStuckClockout(
   user: { status: string; lastActiveAt: Date | null },
@@ -22,12 +22,14 @@ export function startHeartbeatSupervisor() {
     isRunning = true;
     try {
       const now = new Date();
-      const todayStr = getCompanyTodayString(now);
+      const dayToday = getCompanyTodayString(now);
+      const nightToday = getShiftDateString(now, '6:30 PM to 3:30 AM');
+      const activeShiftDates = Array.from(new Set([dayToday, nightToday]));
       const awayThreshold = new Date(Date.now() - 90000); // 90 seconds (4.5 intervals) of no telemetry
       const maxInactivityThreshold = new Date(Date.now() - 4 * 60 * 60 * 1000); // 4 hours
 
       // 0. Auto-heal: Only reopen a stuck clockOutAt if user is NOT explicitly OFFLINE
-      // AND their latest activity happened strictly AFTER clockOutAt.
+      // AND their latest activity happened strictly AFTER clockOutAt on their active shift date.
       const activeWindowCutoff = new Date(Date.now() - 15 * 60 * 1000);
       const candidateUsersWithClockout = await prisma.user.findMany({
         where: {
@@ -36,7 +38,7 @@ export function startHeartbeatSupervisor() {
           lastActiveAt: { gte: activeWindowCutoff },
           attendances: {
             some: {
-              date: todayStr,
+              date: { in: activeShiftDates },
               clockOutAt: { not: null }
             }
           }
@@ -44,30 +46,25 @@ export function startHeartbeatSupervisor() {
         select: {
           id: true,
           name: true,
+          shift: true,
           status: true,
           lastActiveAt: true,
           attendances: {
-            where: { date: todayStr },
-            select: { clockOutAt: true },
-            take: 1
+            where: { date: { in: activeShiftDates } },
+            select: { id: true, date: true, clockOutAt: true }
           }
         }
       });
 
-      const activeUsersWithStuckClockout = candidateUsersWithClockout.filter((u) =>
-        shouldAutoHealStuckClockout(u, u.attendances[0], activeWindowCutoff)
-      );
-
-      for (const u of activeUsersWithStuckClockout) {
-        await prisma.attendance.updateMany({
-          where: {
-            userId: u.id,
-            date: todayStr,
-            clockOutAt: { not: null }
-          },
-          data: {
-            clockOutAt: null
-          }
+      for (const u of candidateUsersWithClockout) {
+        const expectedDate = getShiftDateString(now, u.shift);
+        const targetAtt = u.attendances.find((a) => a.date === expectedDate);
+        if (!shouldAutoHealStuckClockout(u, targetAtt, activeWindowCutoff) || !targetAtt) {
+          continue;
+        }
+        await prisma.attendance.update({
+          where: { id: targetAtt.id },
+          data: { clockOutAt: null }
         });
         await prisma.user.update({
           where: { id: u.id },
@@ -80,52 +77,58 @@ export function startHeartbeatSupervisor() {
         console.log(`🟢 [Auto-Heal] Reopened shift and restored ONLINE for active employee: ${u.name}`);
       }
 
-      // 1. Immediately ensure any employee who has clocked out today and is inactive (>90s) is marked OFFLINE
-      await prisma.user.updateMany({
+      // 1. Immediately ensure any employee who has clocked out on their active shift and is inactive (>90s) is marked OFFLINE
+      const staleNonOfflineUsers = await prisma.user.findMany({
         where: {
           isActive: true,
           status: { not: 'OFFLINE' },
-          lastActiveAt: { lt: awayThreshold },
-          attendances: {
-            some: {
-              date: todayStr,
-              clockOutAt: { not: null }
-            },
-            none: {
-              date: todayStr,
-              clockOutAt: null
-            }
-          }
+          lastActiveAt: { lt: awayThreshold }
         },
-        data: {
-          status: 'OFFLINE',
-          pauseReason: null,
-          pauseComment: null,
-          currentTask: null,
-          currentApp: null,
-          currentTitle: null,
-          currentDomain: null
+        select: {
+          id: true,
+          name: true,
+          shift: true,
+          status: true,
+          lastActiveAt: true,
+          attendances: {
+            where: { date: { in: activeShiftDates } },
+            select: { id: true, date: true, clockOutAt: true }
+          }
         }
       });
 
-      // 2. Detect users with an OPEN shift who stopped sending telemetry (laptop slept / screen locked)
-      const inactiveUsers = await prisma.user.findMany({
-        where: {
-          isActive: true,
-          status: { in: ['ONLINE', 'IDLE'] },
-          lastActiveAt: { lt: awayThreshold },
-          attendances: {
-            some: {
-              date: todayStr,
-              clockOutAt: null
-            }
-          }
-        },
-        select: { id: true, name: true, lastActiveAt: true }
-      });
+      const clockedOutIdsToMarkOffline: string[] = [];
+      const inactiveUsersToPause: Array<{ id: string; name: string; lastActiveAt: Date | null }> = [];
 
-      if (inactiveUsers.length > 0) {
-        const inactiveIds = inactiveUsers.map(u => u.id);
+      for (const u of staleNonOfflineUsers) {
+        const expectedDate = getShiftDateString(now, u.shift);
+        const shiftAtt = u.attendances.find((a) => a.date === expectedDate);
+        if (!shiftAtt) continue;
+
+        if (shiftAtt.clockOutAt !== null) {
+          clockedOutIdsToMarkOffline.push(u.id);
+        } else if (u.status === 'ONLINE' || u.status === 'IDLE') {
+          inactiveUsersToPause.push({ id: u.id, name: u.name, lastActiveAt: u.lastActiveAt });
+        }
+      }
+
+      if (clockedOutIdsToMarkOffline.length > 0) {
+        await prisma.user.updateMany({
+          where: { id: { in: clockedOutIdsToMarkOffline } },
+          data: {
+            status: 'OFFLINE',
+            pauseReason: null,
+            pauseComment: null,
+            currentTask: null,
+            currentApp: null,
+            currentTitle: null,
+            currentDomain: null
+          }
+        });
+      }
+
+      if (inactiveUsersToPause.length > 0) {
+        const inactiveIds = inactiveUsersToPause.map(u => u.id);
         await prisma.user.updateMany({
           where: { id: { in: inactiveIds } },
           data: {
@@ -134,7 +137,7 @@ export function startHeartbeatSupervisor() {
           }
         });
 
-        for (const user of inactiveUsers) {
+        for (const user of inactiveUsersToPause) {
           socketService.broadcastLiveActivity(user.id, {
             status: 'PAUSED',
             pauseReason: 'Laptop Sleep / Screen Locked',
@@ -144,13 +147,18 @@ export function startHeartbeatSupervisor() {
         }
       }
 
-      // 2. Broadcast live status for paused users with open shift & auto-clockout if inactive > 4 hours
+      // 3. Broadcast live status for paused users with open shift & auto-clockout if inactive > 4 hours
       const pausedUsersWithOpenShift = await prisma.user.findMany({
         where: {
           isActive: true,
           status: 'PAUSED'
         },
-        include: {
+        select: {
+          id: true,
+          name: true,
+          shift: true,
+          pauseReason: true,
+          lastActiveAt: true,
           attendances: {
             where: { clockOutAt: null },
             orderBy: { createdAt: 'desc' },
@@ -186,7 +194,7 @@ export function startHeartbeatSupervisor() {
               totalActiveSeconds: openAtt.totalActiveSeconds,
               totalIdleSeconds: openAtt.totalIdleSeconds,
               manualPauseSeconds: openAtt.manualPauseSeconds || 0
-            }, now);
+            }, now, user.shift);
 
             socketService.broadcastLiveActivity(user.id, {
               status: 'PAUSED',
