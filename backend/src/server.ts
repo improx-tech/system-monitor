@@ -110,7 +110,8 @@ app.get(['/download/agent-fix', '/api/download/agent-fix'], (req, res) => {
   const forwardedProto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim();
   const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || 'monitor.improxtech.com';
   const proto = host.includes('improxtech.com') ? 'https' : (forwardedProto || req.protocol || 'https');
-  const downloadUrl = `${proto}://${host}/updates/${encodeURIComponent(latest.fileName)}`;
+  // Use /api/download/agent (no spaces or %20) so cmd.exe never strips %2 as a batch argument
+  const downloadUrl = `${proto}://${host}/api/download/agent`;
   const ver = latest.version;
   const shaCheck = latest.sha512
     ? `$stream = [IO.File]::OpenRead($env:SETUP_PATH); try { $hash = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash($stream)) } finally { $stream.Close() }; if ($hash -ne '${latest.sha512}') { throw 'Downloaded installer checksum mismatch.' };`
