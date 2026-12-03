@@ -39,31 +39,145 @@ app.use('/uploads', express.static(config.uploadDir));
 app.use(['/downloads', '/api/downloads'], express.static(path.join(__dirname, '../downloads')));
 app.use(['/updates', '/api/updates'], express.static(updatesDir));
 
-// Direct Desktop Agent Download Route (Windows .exe)
-app.get(['/download/agent', '/api/download/agent', '/download/agent/win'], (req, res) => {
-  let foundPath = '';
+function getLatestWindowsInstaller(updatesDir: string): { filePath: string; fileName: string; version: string; sha512?: string } | null {
+  const latestYmlPath = path.join(updatesDir, 'latest.yml');
+  if (fs.existsSync(latestYmlPath)) {
+    try {
+      const yml = fs.readFileSync(latestYmlPath, 'utf-8');
+      const verMatch = yml.match(/version:\s*([0-9]+\.[0-9]+\.[0-9]+)/i);
+      const pathMatch = yml.match(/path:\s*([^\r\n]+)/i);
+      const shaMatch = yml.match(/sha512:\s*([^\r\n]+)/i);
+      if (pathMatch) {
+        const fileName = pathMatch[1].trim();
+        const filePath = path.join(updatesDir, fileName);
+        if (fs.existsSync(filePath)) {
+          return {
+            filePath,
+            fileName,
+            version: verMatch ? verMatch[1].trim() : 'latest',
+            sha512: shaMatch ? shaMatch[1].trim() : undefined
+          };
+        }
+      }
+    } catch (e) {}
+  }
+
   if (fs.existsSync(updatesDir)) {
     const files = fs.readdirSync(updatesDir).filter(f => f.endsWith('.exe') && f.includes('Setup')).sort().reverse();
     if (files.length > 0) {
-      foundPath = path.join(updatesDir, files[0]);
+      const verMatch = files[0].match(/([0-9]+\.[0-9]+\.[0-9]+)/);
+      return {
+        filePath: path.join(updatesDir, files[0]),
+        fileName: files[0],
+        version: verMatch ? verMatch[1] : 'latest'
+      };
     }
   }
 
-  if (!foundPath) {
-    const downloadsDir = path.join(__dirname, '../downloads');
-    if (fs.existsSync(downloadsDir)) {
-      const files = fs.readdirSync(downloadsDir).filter(f => f.endsWith('.exe')).sort().reverse();
-      if (files.length > 0) {
-        foundPath = path.join(downloadsDir, files[0]);
-      }
+  const downloadsDir = path.join(__dirname, '../downloads');
+  if (fs.existsSync(downloadsDir)) {
+    const files = fs.readdirSync(downloadsDir).filter(f => f.endsWith('.exe')).sort().reverse();
+    if (files.length > 0) {
+      const verMatch = files[0].match(/([0-9]+\.[0-9]+\.[0-9]+)/);
+      return {
+        filePath: path.join(downloadsDir, files[0]),
+        fileName: files[0],
+        version: verMatch ? verMatch[1] : 'latest'
+      };
     }
   }
 
-  if (foundPath) {
-    res.download(foundPath, 'Improx-Agent-Setup.exe');
+  return null;
+}
+
+// Direct Desktop Agent Download Route (Windows .exe)
+app.get(['/download/agent', '/api/download/agent', '/download/agent/win'], (req, res) => {
+  const latest = getLatestWindowsInstaller(updatesDir);
+  if (latest) {
+    res.download(latest.filePath, 'Improx-Agent-Setup.exe');
   } else {
     res.status(404).json({ error: 'Windows Agent installer binary not found on server.' });
   }
+});
+
+// One-Click Windows Cleanup & Clean Update Script (.bat) for PCs stuck on older versions
+app.get(['/download/agent-fix', '/api/download/agent-fix'], (req, res) => {
+  const latest = getLatestWindowsInstaller(updatesDir);
+  if (!latest) {
+    return res.status(404).json({ error: 'Windows Agent installer binary not found on server.' });
+  }
+
+  const forwardedProto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim();
+  const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || 'monitor.improxtech.com';
+  const proto = host.includes('improxtech.com') ? 'https' : (forwardedProto || req.protocol || 'https');
+  const downloadUrl = `${proto}://${host}/updates/${encodeURIComponent(latest.fileName)}`;
+  const ver = latest.version;
+  const shaCheck = latest.sha512
+    ? `$stream = [IO.File]::OpenRead($env:SETUP_PATH); try { $hash = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash($stream)) } finally { $stream.Close() }; if ($hash -ne '${latest.sha512}') { throw 'Downloaded installer checksum mismatch.' };`
+    : `if ((Get-Item $env:SETUP_PATH).Length -lt 10000000) { throw 'Downloaded file is too small.' };`;
+
+  const lines = [
+    '@echo off',
+    `title Improx Monitoring System - Clean Update Tool (v${ver})`,
+    'echo ============================================================',
+    `echo   Improx Monitoring System - Clean Update Tool (v${ver})`,
+    'echo ============================================================',
+    'echo.',
+    'echo [1/5] Stopping any running old agent processes...',
+    'taskkill /F /IM "Improx Monitoring System.exe" /T >nul 2>&1',
+    'taskkill /F /IM "tracker_engine.exe" /T >nul 2>&1',
+    'taskkill /F /IM "native_tracker.exe" /T >nul 2>&1',
+    'timeout /t 2 /nobreak >nul',
+    'echo [2/5] Removing old installed copies...',
+    'if exist "%LOCALAPPDATA%\\Programs\\Improx Monitoring System\\Uninstall Improx Monitoring System.exe" (',
+    '  "%LOCALAPPDATA%\\Programs\\Improx Monitoring System\\Uninstall Improx Monitoring System.exe" /S',
+    '  timeout /t 4 /nobreak >nul',
+    ')',
+    'if exist "%ProgramFiles%\\Improx Monitoring System\\Uninstall Improx Monitoring System.exe" (',
+    '  "%ProgramFiles%\\Improx Monitoring System\\Uninstall Improx Monitoring System.exe" /S',
+    '  timeout /t 4 /nobreak >nul',
+    ')',
+    'if exist "%ProgramFiles(x86)%\\Improx Monitoring System\\Uninstall Improx Monitoring System.exe" (',
+    '  "%ProgramFiles(x86)%\\Improx Monitoring System\\Uninstall Improx Monitoring System.exe" /S',
+    '  timeout /t 4 /nobreak >nul',
+    ')',
+    'rd /s /q "%LOCALAPPDATA%\\Programs\\Improx Monitoring System" >nul 2>&1',
+    'rd /s /q "%ProgramFiles%\\Improx Monitoring System" >nul 2>&1',
+    'rd /s /q "%ProgramFiles(x86)%\\Improx Monitoring System" >nul 2>&1',
+    'echo [3/5] Clearing broken update caches (keeping saved login)...',
+    'del /f /q "%APPDATA%\\improx-monitor-agent\\Improx-Update-*.exe" >nul 2>&1',
+    'del /f /q "%APPDATA%\\improx-monitor-agent\\Improx-Update-*.part" >nul 2>&1',
+    'rd /s /q "%LOCALAPPDATA%\\improx-monitor-agent-updater" >nul 2>&1',
+    `echo [4/5] Downloading Improx Monitoring System v${ver}...`,
+    `set "SETUP_PATH=%TEMP%\\Improx-Agent-Setup-${ver}.exe"`,
+    'if exist "%SETUP_PATH%" del /f /q "%SETUP_PATH%" >nul 2>&1',
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '${downloadUrl}' -OutFile $env:SETUP_PATH -UseBasicParsing; ${shaCheck}"`,
+    'if errorlevel 1 (',
+    '  echo.',
+    '  echo ERROR: Download or verification failed. Please check internet connection and try again.',
+    '  pause',
+    '  exit /b 1',
+    ')',
+    `echo [5/5] Installing Improx Monitoring System v${ver} silently...`,
+    'start /wait "" "%SETUP_PATH%" /S',
+    'del /f /q "%SETUP_PATH%" >nul 2>&1',
+    'timeout /t 2 /nobreak >nul',
+    'tasklist /FI "IMAGENAME eq Improx Monitoring System.exe" 2>nul | find /I "Improx Monitoring System.exe" >nul',
+    'if errorlevel 1 (',
+    '  if exist "%LOCALAPPDATA%\\Programs\\Improx Monitoring System\\Improx Monitoring System.exe" (',
+    '    start "" "%LOCALAPPDATA%\\Programs\\Improx Monitoring System\\Improx Monitoring System.exe"',
+    '  )',
+    ')',
+    'echo.',
+    `echo SUCCESS! Improx Monitoring System v${ver} is installed and running.`,
+    'timeout /t 4 /nobreak >nul',
+    'exit /b 0',
+    ''
+  ];
+
+  res.setHeader('Content-Type', 'application/bat; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="Improx-Agent-Updater.bat"');
+  return res.status(200).send(lines.join('\r\n'));
 });
 
 // Direct Desktop Agent Download Route (macOS .dmg)
