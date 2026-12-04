@@ -1780,7 +1780,7 @@ function applyUpdateStatusUI(uState, forceShowModal = false) {
       btnOpenUpdateModal.classList.remove('hidden');
       if (sidebarUpdateLabel) {
         sidebarUpdateLabel.textContent = uState.status === 'ready'
-          ? `Restart & Update v${uState.availableVersion}`
+          ? `Update & Reopen v${uState.availableVersion}`
           : `Update v${uState.availableVersion}`;
       }
     } else {
@@ -1832,7 +1832,7 @@ function applyUpdateStatusUI(uState, forceShowModal = false) {
     btnUpdateNow.textContent = busy
       ? '⏳ Preparing Update...'
       : uState.status === 'ready'
-      ? `🚀 Restart & Update to v${uState.availableVersion}`
+      ? `🚀 Update & Reopen App (v${uState.availableVersion})`
       : `🚀 Update to v${uState.availableVersion}`;
   }
 
