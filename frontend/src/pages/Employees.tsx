@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { Employee, TimelineInterval } from '../types';
 import { AddEmployeeModal } from '../components/AddEmployeeModal';
@@ -41,6 +41,11 @@ export const Employees: React.FC = () => {
     screenshots: any[];
   } | null>(null);
 
+  const timelineRequestIdRef = useRef(0);
+  const timelineAbortRef = useRef<AbortController | null>(null);
+  const selectedKeyRef = useRef({ userId: selectedUserId, date: selectedDate });
+  selectedKeyRef.current = { userId: selectedUserId, date: selectedDate };
+
   const fetchEmployees = async () => {
     try {
       const res = await api.get('/admin/employees');
@@ -68,26 +73,58 @@ export const Employees: React.FC = () => {
     }
   };
 
-  const fetchSelectedEmployeeTimeline = async () => {
-    if (!selectedUserId) return;
+  const fetchSelectedEmployeeTimeline = async (
+    targetUserId: string = selectedUserId,
+    targetDate: string = selectedDate
+  ) => {
+    if (!targetUserId) {
+      setTimelineData(null);
+      return;
+    }
+
+    timelineAbortRef.current?.abort();
+    const controller = new AbortController();
+    timelineAbortRef.current = controller;
+    const requestSeq = ++timelineRequestIdRef.current;
+
     try {
       const res = await api.get('/admin/timeline', {
-        params: { userId: selectedUserId, date: selectedDate }
+        params: { userId: targetUserId, date: targetDate },
+        signal: controller.signal
       });
+
+      // Discard stale or mismatched responses so employee stats never flip across profiles
+      if (
+        requestSeq !== timelineRequestIdRef.current ||
+        selectedKeyRef.current.userId !== targetUserId ||
+        selectedKeyRef.current.date !== targetDate ||
+        (res.data?.user?.id && res.data.user.id !== targetUserId)
+      ) {
+        return;
+      }
+
       setTimelineData(res.data);
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+        return;
+      }
       console.error('Failed to fetch employee timeline', err);
     }
   };
 
   useEffect(() => {
+    // Clear previous employee's timeline immediately on switch so old hours/breaks don't bleed under the new name
+    setTimelineData((prev) => (prev?.user?.id === selectedUserId ? prev : null));
     fetchEmployees();
-    fetchSelectedEmployeeTimeline();
+    fetchSelectedEmployeeTimeline(selectedUserId, selectedDate);
     const interval = setInterval(() => {
       fetchEmployees();
-      fetchSelectedEmployeeTimeline();
+      fetchSelectedEmployeeTimeline(selectedUserId, selectedDate);
     }, 5000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      timelineAbortRef.current?.abort();
+    };
   }, [selectedUserId, selectedDate]);
 
   const handleResetEmployeeTime = async (id: string, name: string) => {
@@ -149,6 +186,8 @@ export const Employees: React.FC = () => {
   );
 
   const selectedEmployee = employees.find((e) => e.id === selectedUserId);
+  const activeTimeline =
+    timelineData && timelineData.user?.id === selectedUserId ? timelineData : null;
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -339,8 +378,8 @@ export const Employees: React.FC = () => {
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Active Software</span>
                       <span className="text-sm font-black text-slate-900">
                         {formatHoursToTime(
-                          ((timelineData?.attendance?.totalActiveSeconds !== undefined && timelineData?.attendance?.totalActiveSeconds !== null)
-                            ? timelineData.attendance.totalActiveSeconds
+                          ((activeTimeline?.attendance?.totalActiveSeconds !== undefined && activeTimeline?.attendance?.totalActiveSeconds !== null)
+                            ? activeTimeline.attendance.totalActiveSeconds
                             : ((selectedEmployee as any).totalActiveSeconds !== undefined)
                             ? (selectedEmployee as any).totalActiveSeconds
                             : Math.round((selectedEmployee.activeHoursToday || 0) * 3600)) / 3600
@@ -352,10 +391,10 @@ export const Employees: React.FC = () => {
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Break / Idle</span>
                       <span className="text-sm font-black text-amber-700">
                         {formatHoursToTime(
-                          ((timelineData?.attendance?.combinedBreakSeconds !== undefined)
-                            ? timelineData.attendance.combinedBreakSeconds
-                            : (timelineData?.attendance?.totalIdleSeconds !== undefined && timelineData?.attendance?.totalIdleSeconds !== null)
-                            ? ((timelineData.attendance.totalIdleSeconds || 0) + ((timelineData.attendance as any).manualPauseSeconds || 0))
+                          ((activeTimeline?.attendance?.combinedBreakSeconds !== undefined)
+                            ? activeTimeline.attendance.combinedBreakSeconds
+                            : (activeTimeline?.attendance?.totalIdleSeconds !== undefined && activeTimeline?.attendance?.totalIdleSeconds !== null)
+                            ? ((activeTimeline.attendance.totalIdleSeconds || 0) + ((activeTimeline.attendance as any).manualPauseSeconds || 0))
                             : ((selectedEmployee as any)?.combinedBreakSeconds !== undefined)
                             ? (selectedEmployee as any).combinedBreakSeconds
                             : ((selectedEmployee as any).totalIdleSeconds !== undefined)
@@ -368,8 +407,10 @@ export const Employees: React.FC = () => {
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-xs">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Clock In</span>
                       <span className="text-sm font-black text-emerald-700">
-                        {timelineData?.attendance?.clockInAt
-                          ? new Date(timelineData.attendance.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        {activeTimeline?.attendance?.clockInAt
+                          ? new Date(activeTimeline.attendance.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          : selectedEmployee.clockInAt
+                          ? new Date(selectedEmployee.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                           : 'Not Recorded'}
                       </span>
                     </div>
@@ -379,8 +420,8 @@ export const Employees: React.FC = () => {
                       <span className="text-sm font-black text-slate-700">
                         {selectedEmployee.status === 'ONLINE' || (selectedEmployee.status as string) === 'WORKING' || selectedEmployee.status === 'PAUSED'
                           ? 'Active Shift'
-                          : timelineData?.attendance?.clockOutAt
-                          ? new Date(timelineData.attendance.clockOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          : activeTimeline?.attendance?.clockOutAt
+                          ? new Date(activeTimeline.attendance.clockOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                           : 'Active Shift'}
                       </span>
                     </div>
@@ -397,11 +438,11 @@ export const Employees: React.FC = () => {
                     shift: selectedEmployee.shift,
                     status: selectedEmployee.status
                   }}
-                  date={timelineData?.date || selectedDate}
-                  attendance={timelineData?.attendance}
-                  intervals={timelineData?.intervals || []}
-                  activityBlocks={timelineData?.activityBlocks || []}
-                  onRefresh={fetchSelectedEmployeeTimeline}
+                  date={activeTimeline?.date || selectedDate}
+                  attendance={activeTimeline?.attendance}
+                  intervals={activeTimeline?.intervals || []}
+                  activityBlocks={activeTimeline?.activityBlocks || []}
+                  onRefresh={() => fetchSelectedEmployeeTimeline()}
                   isAdmin={true}
                 />
               </>
