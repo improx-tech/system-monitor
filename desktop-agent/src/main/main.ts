@@ -405,7 +405,7 @@ class AgentApplication {
         );
 
     this.tray = new Tray(icon);
-    const appVer = app ? app.getVersion() : '1.0.9';
+    const appVer = app ? app.getVersion() : '1.0.10';
     this.tray.setToolTip(`Improx Monitoring Agent v${appVer}`);
     this.updateTrayMenu();
 
@@ -422,15 +422,18 @@ class AgentApplication {
     if (!this.tray) return;
 
     const employeeName = this.currentUser ? this.currentUser.name : 'Not Logged In';
+    const canPause = this.isTracking && !this.isPaused;
     const statusText = !this.currentUser
       ? 'Offline'
-      : this.isTracking
-      ? this.lastSample?.isIdle
-        ? '🟡 Away (Break / Idle)'
-        : '🟢 Tracking (Active)'
-      : '🔴 Paused';
+      : !this.isTracking
+      ? 'Standby'
+      : this.isPaused
+      ? `🟡 On Break (${this.pauseReason || 'Break'})`
+      : this.lastSample?.isIdle
+      ? '🟡 Away (Break / Idle)'
+      : '🟢 Tracking (Active)';
 
-    const appVer = app ? app.getVersion() : '1.0.9';
+    const appVer = app ? app.getVersion() : '1.0.10';
     const contextMenu = Menu.buildFromTemplate([
       { label: `Improx Monitoring v${appVer}`, enabled: false },
       { label: 'Employee: ' + employeeName, enabled: false },
@@ -441,11 +444,19 @@ class AgentApplication {
         click: () => this.createLoginWindow()
       },
       {
-        label: this.isTracking ? 'Pause Tracking' : 'Resume Tracking',
+        label: canPause ? 'Pause Tracking' : (this.isTracking ? 'Resume Tracking' : 'Start Tracking'),
         enabled: !!this.currentUser,
         click: () => {
-          if (this.isTracking) this.pauseTracking('Break');
-          else this.resumeTracking();
+          if (canPause) {
+            this.pauseTracking('Break');
+          } else if (!this.isTracking) {
+            this.currentTask = this.currentTask || 'General Work';
+            this.taskCategory = this.taskCategory || 'WORK';
+            this.startTracking();
+            this.sendResumeBeacon().catch(() => {});
+          } else {
+            this.resumeTracking();
+          }
         }
       },
       { type: 'separator' },
@@ -487,6 +498,7 @@ class AgentApplication {
   private pauseStartedAt = 0;
   private totalActiveSeconds = 0;
   private totalIdleSeconds = 0;
+  private weeklyPriorActiveSeconds = 0;
 
   public pauseTracking(reason: string, comment?: string) {
     const nextReason = reason || 'Break';
@@ -704,13 +716,21 @@ class AgentApplication {
       if (att) {
         this.totalActiveSeconds = att.totalActiveSeconds;
         this.totalIdleSeconds = att.totalIdleSeconds;
+        this.weeklyPriorActiveSeconds = Math.max(0, (att.weeklyActiveSeconds || 0) - att.totalActiveSeconds);
         this.notifyUIState();
       }
     } catch (e) {}
   }
 
+  private getActivityRatioPercent(): number {
+    const total = this.totalActiveSeconds + this.totalIdleSeconds;
+    if (total <= 0) return 100;
+    return Math.min(100, Math.max(0, Math.round((this.totalActiveSeconds / total) * 100)));
+  }
+
   private notifyUIState() {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      const weeklyTotalSeconds = this.weeklyPriorActiveSeconds + this.totalActiveSeconds;
       this.mainWindow.webContents.send('agent-state-changed', {
         isTracking: this.isTracking,
         isPaused: this.isPaused,
@@ -724,9 +744,12 @@ class AgentApplication {
         serverUrl: this.serverUrl,
         totalActiveSeconds: this.totalActiveSeconds,
         totalIdleSeconds: this.totalIdleSeconds,
+        weeklyActiveSeconds: weeklyTotalSeconds,
+        activityPercent: this.getActivityRatioPercent(),
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
         idleHoursFormatted: this.formatSeconds(this.totalIdleSeconds),
-        appVersion: app ? app.getVersion() : '1.0.9',
+        weeklyHoursFormatted: this.formatSeconds(weeklyTotalSeconds),
+        appVersion: app ? app.getVersion() : '1.0.10',
         userSettings: this.userSettings
       });
     }
@@ -787,6 +810,7 @@ class AgentApplication {
     });
 
     ipcMain.handle('get-agent-state', () => {
+      const weeklyTotalSeconds = this.weeklyPriorActiveSeconds + this.totalActiveSeconds;
       return {
         isTracking: this.isTracking,
         isPaused: this.isPaused,
@@ -797,9 +821,14 @@ class AgentApplication {
         pauseStartedAt: this.pauseStartedAt,
         user: this.currentUser,
         serverUrl: this.serverUrl,
+        totalActiveSeconds: this.totalActiveSeconds,
+        totalIdleSeconds: this.totalIdleSeconds,
+        weeklyActiveSeconds: weeklyTotalSeconds,
+        activityPercent: this.getActivityRatioPercent(),
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
         idleHoursFormatted: this.formatSeconds(this.totalIdleSeconds),
-        appVersion: app ? app.getVersion() : '1.0.9',
+        weeklyHoursFormatted: this.formatSeconds(weeklyTotalSeconds),
+        appVersion: app ? app.getVersion() : '1.0.10',
         userSettings: this.userSettings,
         teamSettings: {
           screenshotsPerHour: Math.round(60 / this.screenshotIntervalMinutes),
@@ -960,7 +989,7 @@ class AgentApplication {
           this.startTracking();
           setTimeout(() => {
             if (this.isTracking && !this.isPaused) {
-              this.pollAndSyncSample().catch(() => {});
+              this.sendResumeBeacon().catch(() => {});
             }
           }, 1000);
         }

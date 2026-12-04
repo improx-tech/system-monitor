@@ -681,11 +681,19 @@ function formatExactSessionDuration(totalSec) {
 
 // Front Screen Activity Timeline Breakdown
 let lastFrontBreakdownJson = '';
+let lastFrontBreakdownFetchedAt = 0;
+let isFrontBreakdownFetching = false;
 
-async function loadFrontBreakdown() {
+async function loadFrontBreakdown(force = false) {
   const container = document.getElementById('frontSessionList');
   const countBadge = document.getElementById('frontSessionCount');
   if (!container || !ipcRenderer) return;
+  const nowMs = Date.now();
+  if (!force && (isFrontBreakdownFetching || (nowMs - lastFrontBreakdownFetchedAt < 10000))) {
+    return;
+  }
+  isFrontBreakdownFetching = true;
+  lastFrontBreakdownFetchedAt = nowMs;
 
   try {
     const todayStr = getLocalDateString();
@@ -741,6 +749,8 @@ async function loadFrontBreakdown() {
     `;
   } catch (e) {
     console.warn('Failed to load front breakdown:', e);
+  } finally {
+    isFrontBreakdownFetching = false;
   }
 }
 
@@ -1402,7 +1412,7 @@ async function handleStartOrAddTask() {
       await ipcRenderer.invoke('start-task', { taskName: task, category: currentCategory });
     }
     setRunningState(true, false);
-    await loadFrontBreakdown();
+    await loadFrontBreakdown(true);
   } catch (err) {
     console.warn('Failed to start task:', err);
   } finally {
@@ -1694,8 +1704,21 @@ function showDashboardView(state) {
 
   const kpiWork = document.getElementById('kpiTodayWork');
   const kpiBreak = document.getElementById('kpiTodayBreak');
+  const kpiWeek = document.getElementById('kpiThisWeek');
+  const kpiActivity = document.getElementById('kpiProductivity');
   if (kpiWork && state.activeHoursFormatted) kpiWork.textContent = state.activeHoursFormatted;
   if (kpiBreak && state.idleHoursFormatted) kpiBreak.textContent = state.idleHoursFormatted;
+  if (kpiWeek && state.weeklyHoursFormatted) kpiWeek.textContent = state.weeklyHoursFormatted;
+  if (kpiActivity) {
+    const actPct = typeof state.activityPercent === 'number'
+      ? state.activityPercent
+      : (() => {
+          const a = state.totalActiveSeconds || 0;
+          const b = state.totalIdleSeconds || 0;
+          return (a + b) > 0 ? Math.min(100, Math.round((a / (a + b)) * 100)) : 100;
+        })();
+    kpiActivity.textContent = `${actPct}%`;
+  }
 
   loadFrontBreakdown();
   setRunningState(state.isTracking, state.isPaused, state.pauseReason, state.pauseStartedAt || 0);
@@ -1703,7 +1726,7 @@ function showDashboardView(state) {
 }
 
 // Refresh front breakdown every 30 seconds
-setInterval(loadFrontBreakdown, 30000);
+setInterval(() => loadFrontBreakdown(false), 30000);
 
 let wasSystemIdle = false;
 
@@ -1731,8 +1754,21 @@ if (ipcRenderer) {
       }
       const kpiWork = document.getElementById('kpiTodayWork');
       const kpiBreak = document.getElementById('kpiTodayBreak');
+      const kpiWeek = document.getElementById('kpiThisWeek');
+      const kpiActivity = document.getElementById('kpiProductivity');
       if (kpiWork && state.activeHoursFormatted) kpiWork.textContent = state.activeHoursFormatted;
       if (kpiBreak && state.idleHoursFormatted) kpiBreak.textContent = state.idleHoursFormatted;
+      if (kpiWeek && state.weeklyHoursFormatted) kpiWeek.textContent = state.weeklyHoursFormatted;
+      if (kpiActivity) {
+        const actPct = typeof state.activityPercent === 'number'
+          ? state.activityPercent
+          : (() => {
+              const a = state.totalActiveSeconds || 0;
+              const b = state.totalIdleSeconds || 0;
+              return (a + b) > 0 ? Math.min(100, Math.round((a / (a + b)) * 100)) : 100;
+            })();
+        kpiActivity.textContent = `${actPct}%`;
+      }
 
       if (liveActiveAppText && state.currentApp) {
         liveActiveAppText.textContent = state.currentApp;
