@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { Employee, TimelineInterval } from '../types';
 import { ActivityTimelineView } from '../components/ScrinTimelineView';
@@ -28,6 +28,11 @@ export const Timeline: React.FC = () => {
   } | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const timelineRequestIdRef = useRef(0);
+  const timelineAbortRef = useRef<AbortController | null>(null);
+  const selectedKeyRef = useRef({ userId: selectedUserId, date: selectedDate });
+  selectedKeyRef.current = { userId: selectedUserId, date: selectedDate };
+
   useEffect(() => {
     api.get('/admin/employees').then((res) => {
       const list = res.data.employees || [];
@@ -42,27 +47,64 @@ export const Timeline: React.FC = () => {
     });
   }, []);
 
-  const fetchTimeline = async () => {
-    if (!selectedUserId) return;
+  const fetchTimeline = async (
+    targetUserId: string = selectedUserId,
+    targetDate: string = selectedDate
+  ) => {
+    if (!targetUserId) {
+      setTimelineData(null);
+      setLoading(false);
+      return;
+    }
+
+    timelineAbortRef.current?.abort();
+    const controller = new AbortController();
+    timelineAbortRef.current = controller;
+    const requestSeq = ++timelineRequestIdRef.current;
+
     try {
       const res = await api.get('/admin/timeline', {
-        params: { userId: selectedUserId, date: selectedDate }
+        params: { userId: targetUserId, date: targetDate },
+        signal: controller.signal
       });
+
+      if (
+        requestSeq !== timelineRequestIdRef.current ||
+        selectedKeyRef.current.userId !== targetUserId ||
+        selectedKeyRef.current.date !== targetDate ||
+        (res.data?.user?.id && res.data.user.id !== targetUserId)
+      ) {
+        return;
+      }
+
       setTimelineData(res.data);
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+        return;
+      }
       console.error('Failed to fetch timeline', err);
     } finally {
-      setLoading(false);
+      if (requestSeq === timelineRequestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    fetchTimeline();
-    const interval = setInterval(fetchTimeline, 10000);
-    return () => clearInterval(interval);
+    setTimelineData((prev) => (prev?.user?.id === selectedUserId ? prev : null));
+    fetchTimeline(selectedUserId, selectedDate);
+    const interval = setInterval(() => {
+      fetchTimeline(selectedUserId, selectedDate);
+    }, 10000);
+    return () => {
+      clearInterval(interval);
+      timelineAbortRef.current?.abort();
+    };
   }, [selectedUserId, selectedDate]);
 
   const selectedEmployee = employees.find((e) => e.id === selectedUserId);
+  const activeTimeline =
+    timelineData && timelineData.user?.id === selectedUserId ? timelineData : null;
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -108,7 +150,7 @@ export const Timeline: React.FC = () => {
           </div>
 
           <button
-            onClick={fetchTimeline}
+            onClick={() => fetchTimeline()}
             className="p-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 hover:text-slate-900 rounded-xl transition-colors shadow-xs"
           >
             <RefreshCw className="w-4 h-4" />
@@ -116,7 +158,7 @@ export const Timeline: React.FC = () => {
         </div>
       </div>
 
-      {loading || !timelineData ? (
+      {loading || !activeTimeline ? (
         <div className="flex items-center justify-center min-h-[40vh]">
           <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
         </div>
@@ -131,8 +173,8 @@ export const Timeline: React.FC = () => {
               <div>
                 <p className="text-[10px] uppercase font-bold text-slate-400">Clock In</p>
                 <p className="text-sm font-black text-slate-900">
-                  {timelineData.attendance?.clockInAt
-                    ? new Date(timelineData.attendance.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                  {activeTimeline.attendance?.clockInAt
+                    ? new Date(activeTimeline.attendance.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     : 'Not Recorded'}
                 </p>
               </div>
@@ -147,8 +189,8 @@ export const Timeline: React.FC = () => {
                 <p className="text-sm font-black text-slate-900">
                   {selectedEmployee?.status === 'ONLINE' || (selectedEmployee?.status as string) === 'WORKING' || selectedEmployee?.status === 'PAUSED'
                     ? 'Active / Working'
-                    : timelineData.attendance?.clockOutAt
-                    ? new Date(timelineData.attendance.clockOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : activeTimeline.attendance?.clockOutAt
+                    ? new Date(activeTimeline.attendance.clockOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     : 'Active / Working'}
                 </p>
               </div>
@@ -161,7 +203,7 @@ export const Timeline: React.FC = () => {
               <div>
                 <p className="text-[10px] uppercase font-bold text-slate-400">Active Software Time</p>
                 <p className="text-sm font-black text-slate-900">
-                  {formatHoursToTime((timelineData.attendance?.totalActiveSeconds || 0) / 3600)}
+                  {formatHoursToTime((activeTimeline.attendance?.totalActiveSeconds || 0) / 3600)}
                 </p>
               </div>
             </div>
@@ -174,9 +216,9 @@ export const Timeline: React.FC = () => {
                 <p className="text-[10px] uppercase font-bold text-slate-400">Break & Idle Time</p>
                 <p className="text-sm font-black text-slate-900">
                   {formatHoursToTime(
-                    ((timelineData.attendance?.combinedBreakSeconds !== undefined
-                      ? timelineData.attendance.combinedBreakSeconds
-                      : (timelineData.attendance?.totalIdleSeconds || 0) + ((timelineData.attendance as any)?.manualPauseSeconds || 0))) / 3600
+                    ((activeTimeline.attendance?.combinedBreakSeconds !== undefined
+                      ? activeTimeline.attendance.combinedBreakSeconds
+                      : (activeTimeline.attendance?.totalIdleSeconds || 0) + ((activeTimeline.attendance as any)?.manualPauseSeconds || 0))) / 3600
                   )}
                 </p>
               </div>
@@ -188,16 +230,16 @@ export const Timeline: React.FC = () => {
             user={
               selectedEmployee || {
                 id: selectedUserId,
-                name: timelineData.user?.name || 'Employee',
-                email: timelineData.user?.email || '',
-                currentTask: timelineData.user?.currentTask
+                name: activeTimeline.user?.name || 'Employee',
+                email: activeTimeline.user?.email || '',
+                currentTask: activeTimeline.user?.currentTask
               }
             }
             date={selectedDate}
-            attendance={timelineData.attendance}
-            intervals={timelineData.intervals || []}
-            activityBlocks={timelineData.activityBlocks || []}
-            onRefresh={fetchTimeline}
+            attendance={activeTimeline.attendance}
+            intervals={activeTimeline.intervals || []}
+            activityBlocks={activeTimeline.activityBlocks || []}
+            onRefresh={() => fetchTimeline()}
             isAdmin={true}
           />
         </>

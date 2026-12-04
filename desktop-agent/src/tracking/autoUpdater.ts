@@ -25,7 +25,7 @@ export interface UpdateStatusState {
 }
 
 export class AutoUpdateManager {
-  private currentVersion = '1.0.6';
+  private currentVersion = '1.0.7';
   private updatePending = false;
   private downloadedInstallerPath: string | null = null;
   private serverUrl = 'https://monitor.improxtech.com';
@@ -47,9 +47,9 @@ export class AutoUpdateManager {
     this.onUpdateReady = onUpdateReady;
     this.onStatusChange = onStatusChange;
     try {
-      this.currentVersion = app ? app.getVersion() : '1.0.6';
+      this.currentVersion = app ? app.getVersion() : '1.0.7';
     } catch (e) {
-      this.currentVersion = '1.0.6';
+      this.currentVersion = '1.0.7';
     }
     this.statusState = {
       status: 'idle',

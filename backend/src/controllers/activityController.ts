@@ -62,26 +62,63 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
     if (!activities || !Array.isArray(activities) || activities.length === 0) {
       if (isPaused || currentStatus) {
         const userStatus = isPaused ? 'PAUSED' : (currentStatus || 'ONLINE');
+        const trimmedTask = typeof taskName === 'string' && taskName.trim() ? taskName.trim() : null;
+
         await prisma.user.update({
           where: { id: userId },
           data: {
             status: userStatus,
             pauseReason: isPaused ? (pauseReason || 'Break') : null,
             pauseComment: isPaused ? (pauseComment || null) : null,
+            ...(trimmedTask && userStatus !== 'PAUSED' ? { currentTask: trimmedTask } : {}),
             lastActiveAt: now
           }
         });
+
+        const todayStr = getShiftDateString(now, userShift);
+        let latestAtt = await prisma.attendance.findUnique({
+          where: { userId_date: { userId, date: todayStr } }
+        });
+
+        // On initial START WORK / resume status ping (0s elapsed), register Clock In with 0 active seconds
+        if (!isPaused && userStatus === 'ONLINE') {
+          if (!latestAtt) {
+            latestAtt = await prisma.attendance.upsert({
+              where: { userId_date: { userId, date: todayStr } },
+              create: {
+                userId,
+                date: todayStr,
+                clockInAt: now,
+                clockOutAt: null,
+                totalActiveSeconds: 0,
+                totalIdleSeconds: 0,
+                manualPauseSeconds: 0,
+                totalWorkSeconds: 0,
+                status: 'PRESENT',
+                pauseReason: null
+              },
+              update: {}
+            });
+          } else if (latestAtt.clockOutAt !== null) {
+            latestAtt = await prisma.attendance.update({
+              where: { id: latestAtt.id },
+              data: { clockOutAt: null, pauseReason: null }
+            });
+          }
+        }
+
         socketService.broadcastLiveActivity(userId, {
           status: userStatus,
           pauseReason: isPaused ? (pauseReason || 'Break') : null,
           pauseComment: isPaused ? (pauseComment || null) : null,
+          ...(trimmedTask && userStatus !== 'PAUSED' ? { currentTask: trimmedTask } : {}),
           lastActiveAt: now
         });
-        const todayStr = getShiftDateString(now, userShift);
-        const latestAtt = await prisma.attendance.findUnique({
-          where: { userId_date: { userId, date: todayStr } }
-        });
-        const sanitized = latestAtt ? sanitizeAttendanceTimes(latestAtt, now, userShift) : { totalActiveSeconds: 0, totalIdleSeconds: 0, manualPauseSeconds: 0, combinedBreakSeconds: 0, totalWorkSeconds: 0 };
+
+        const sanitized = latestAtt
+          ? sanitizeAttendanceTimes(latestAtt, now, userShift)
+          : { totalActiveSeconds: 0, totalIdleSeconds: 0, manualPauseSeconds: 0, combinedBreakSeconds: 0, totalWorkSeconds: 0 };
+
         return res.status(200).json({
           success: true,
           message: 'Status updated',
@@ -89,7 +126,10 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
           totalIdleSeconds: sanitized.totalIdleSeconds,
           manualPauseSeconds: sanitized.manualPauseSeconds,
           combinedBreakSeconds: sanitized.combinedBreakSeconds,
-          totalWorkSeconds: sanitized.totalWorkSeconds
+          totalWorkSeconds: sanitized.totalWorkSeconds,
+          latestVersion: '1.0.7',
+          minRequiredVersion: process.env.MIN_AGENT_VERSION || '1.0.0',
+          updateUrl: '/updates/latest.yml'
         });
       }
       return res.status(400).json({ success: false, message: 'Invalid or empty activity batch' });
@@ -196,7 +236,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
         combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
         totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-        latestVersion: '1.0.6',
+        latestVersion: '1.0.7',
         minRequiredVersion: process.env.MIN_AGENT_VERSION || '1.0.0',
         updateUrl: '/updates/latest.yml'
       });
@@ -505,7 +545,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
       combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
       totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-      latestVersion: '1.0.6',
+      latestVersion: '1.0.7',
       minRequiredVersion: process.env.MIN_AGENT_VERSION || '1.0.0',
       updateUrl: '/updates/latest.yml'
     });

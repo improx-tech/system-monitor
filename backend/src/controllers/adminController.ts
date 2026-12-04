@@ -950,10 +950,14 @@ export function reconcileTimelineBreaks(
       const cut = Math.min(curDur, excessSec);
       const nextDur = curDur - cut;
       excessSec -= cut;
+      const startDate = new Date(adjusted[idx].startTime);
+      const nextEndDate = new Date(startDate.getTime() + nextDur * 1000);
       adjusted[idx] = {
         ...adjusted[idx],
         category: 'IDLE',
         isIdle: true,
+        endTime: nextEndDate.toISOString(),
+        timeRangeFormatted: formatTimeRange(startDate, nextEndDate),
         durationSeconds: nextDur,
         durationMinutes: Math.round(nextDur / 60)
       };
