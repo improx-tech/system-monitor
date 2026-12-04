@@ -195,18 +195,48 @@ export async function getMyTimesheet(req: AuthenticatedRequest, res: Response) {
 
     const { user, dateStr, now } = await getUserShiftContext(userId, req.query.date as string | undefined);
 
-    const attendance = await prisma.attendance.findUnique({
-      where: { userId_date: { userId, date: dateStr } }
-    });
+    const [attendance, weekAttendances] = await Promise.all([
+      prisma.attendance.findUnique({
+        where: { userId_date: { userId, date: dateStr } }
+      }),
+      (() => {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+        const dow = dt.getUTCDay();
+        const diffToMon = dow === 0 ? -6 : 1 - dow;
+        const weekStart = new Date(dt.getTime() + diffToMon * 86400000).toISOString().split('T')[0];
+        const weekEnd = new Date(dt.getTime() + (diffToMon + 6) * 86400000).toISOString().split('T')[0];
+        return prisma.attendance.findMany({
+          where: { userId, date: { gte: weekStart, lte: weekEnd } },
+          select: {
+            date: true,
+            clockInAt: true,
+            clockOutAt: true,
+            totalActiveSeconds: true,
+            totalIdleSeconds: true,
+            manualPauseSeconds: true
+          }
+        });
+      })()
+    ]);
+
+    const weeklyActiveSeconds = weekAttendances.reduce((sum, a) => {
+      const s = sanitizeAttendanceTimes(a, now, user?.shift);
+      return sum + s.totalActiveSeconds;
+    }, 0);
 
     if (!attendance) {
       return res.status(200).json({
         success: true,
         timesheet: {
+          totalActiveSeconds: 0,
+          totalIdleSeconds: 0,
+          combinedBreakSeconds: 0,
+          weeklyActiveSeconds,
           activeHours: 0,
           idleHours: 0,
           totalHours: 0,
-          productivityScore: 0,
+          productivityScore: 100,
           status: 'OFFLINE'
         }
       });
@@ -216,7 +246,7 @@ export async function getMyTimesheet(req: AuthenticatedRequest, res: Response) {
     const activeHours = parseFloat((sanitized.totalActiveSeconds / 3600).toFixed(2));
     const idleHours = parseFloat((sanitized.combinedBreakSeconds / 3600).toFixed(2));
     const totalHours = parseFloat((sanitized.totalWorkSeconds / 3600).toFixed(2));
-    const productivityScore = totalHours > 0 ? Math.min(100, Math.round((activeHours / totalHours) * 100)) : 0;
+    const productivityScore = totalHours > 0 ? Math.min(100, Math.round((activeHours / totalHours) * 100)) : 100;
 
     return res.status(200).json({
       success: true,
@@ -228,6 +258,7 @@ export async function getMyTimesheet(req: AuthenticatedRequest, res: Response) {
         manualPauseSeconds: sanitized.manualPauseSeconds,
         combinedBreakSeconds: sanitized.combinedBreakSeconds,
         totalWorkSeconds: sanitized.totalWorkSeconds,
+        weeklyActiveSeconds,
         activeHours,
         idleHours,
         totalHours,

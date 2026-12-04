@@ -201,6 +201,7 @@ export class SyncService {
           form.append('displayIndex', String(screen.metadata.displayIndex || 0));
           form.append('appName', screen.metadata.appName || '');
           form.append('windowTitle', screen.metadata.windowTitle || '');
+          form.append('taskName', screen.metadata.taskName || '');
           form.append('isIdle', String(screen.metadata.isIdle || false));
           form.append('takenAt', screen.metadata.takenAt);
 
@@ -251,7 +252,7 @@ export class SyncService {
     }
   }
 
-  public async getMyAttendanceToday(): Promise<{ totalActiveSeconds: number; totalIdleSeconds: number } | null> {
+  public async getMyAttendanceToday(): Promise<{ totalActiveSeconds: number; totalIdleSeconds: number; weeklyActiveSeconds: number } | null> {
     if (!this.token) return null;
     try {
       const res = await axios.get(`${this.serverUrl}/api/employee/timesheet`, {
@@ -259,11 +260,15 @@ export class SyncService {
         timeout: 30000
       });
       if (res.data && res.data.timesheet) {
+        const todayActive = res.data.timesheet.totalActiveSeconds || Math.round((res.data.timesheet.activeHours || 0) * 3600);
         return {
-          totalActiveSeconds: res.data.timesheet.totalActiveSeconds || Math.round((res.data.timesheet.activeHours || 0) * 3600),
+          totalActiveSeconds: todayActive,
           totalIdleSeconds: res.data.timesheet.combinedBreakSeconds !== undefined
             ? res.data.timesheet.combinedBreakSeconds
-            : (res.data.timesheet.totalIdleSeconds || Math.round((res.data.timesheet.idleHours || 0) * 3600))
+            : (res.data.timesheet.totalIdleSeconds || Math.round((res.data.timesheet.idleHours || 0) * 3600)),
+          weeklyActiveSeconds: typeof res.data.timesheet.weeklyActiveSeconds === 'number'
+            ? res.data.timesheet.weeklyActiveSeconds
+            : todayActive
         };
       }
     } catch (e) {}
