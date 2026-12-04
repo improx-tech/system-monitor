@@ -127,7 +127,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
           manualPauseSeconds: sanitized.manualPauseSeconds,
           combinedBreakSeconds: sanitized.combinedBreakSeconds,
           totalWorkSeconds: sanitized.totalWorkSeconds,
-          latestVersion: '1.0.7',
+          latestVersion: '1.0.8',
           minRequiredVersion: process.env.MIN_AGENT_VERSION || '1.0.0',
           updateUrl: '/updates/latest.yml'
         });
@@ -236,7 +236,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
         manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
         combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
         totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-        latestVersion: '1.0.7',
+        latestVersion: '1.0.8',
         minRequiredVersion: process.env.MIN_AGENT_VERSION || '1.0.0',
         updateUrl: '/updates/latest.yml'
       });
@@ -545,7 +545,7 @@ export async function uploadActivityBatch(req: AuthenticatedRequest, res: Respon
       manualPauseSeconds: sanitizedAtt.manualPauseSeconds,
       combinedBreakSeconds: sanitizedAtt.combinedBreakSeconds,
       totalWorkSeconds: sanitizedAtt.totalWorkSeconds,
-      latestVersion: '1.0.7',
+      latestVersion: '1.0.8',
       minRequiredVersion: process.env.MIN_AGENT_VERSION || '1.0.0',
       updateUrl: '/updates/latest.yml'
     });

@@ -25,7 +25,7 @@ export interface UpdateStatusState {
 }
 
 export class AutoUpdateManager {
-  private currentVersion = '1.0.7';
+  private currentVersion = '1.0.8';
   private updatePending = false;
   private downloadedInstallerPath: string | null = null;
   private serverUrl = 'https://monitor.improxtech.com';
@@ -47,9 +47,9 @@ export class AutoUpdateManager {
     this.onUpdateReady = onUpdateReady;
     this.onStatusChange = onStatusChange;
     try {
-      this.currentVersion = app ? app.getVersion() : '1.0.7';
+      this.currentVersion = app ? app.getVersion() : '1.0.8';
     } catch (e) {
-      this.currentVersion = '1.0.7';
+      this.currentVersion = '1.0.8';
     }
     this.statusState = {
       status: 'idle',
@@ -420,27 +420,56 @@ export class AutoUpdateManager {
 
     console.log(`🔄 Applying Desktop Agent silent update (${this.downloadedInstallerPath})...`);
     try {
-      const installerPath = this.downloadedInstallerPath.replace(/'/g, "''");
-      const currentPid = process.pid;
-      const exePath = process.execPath.replace(/'/g, "''");
+      const userDataDir = app ? app.getPath('userData') : path.dirname(this.downloadedInstallerPath);
+      const cmdPath = path.join(userDataDir, 'run-update.cmd');
+      const logPath = path.join(userDataDir, 'updater.log');
+      const installerPath = this.downloadedInstallerPath;
+      const exePath = process.execPath;
 
-      // Wait for main PID exit, terminate any lingering Electron child/tracker processes so no file locks remain,
-      // install silently (/S -Wait), then relaunch the updated agent automatically.
-      const psCmd = [
-        `Wait-Process -Id ${currentPid} -Timeout 15 -ErrorAction SilentlyContinue;`,
-        `Start-Sleep -Milliseconds 600;`,
-        `Get-Process -Name 'Improx Monitoring System','tracker_engine','native_tracker' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue;`,
-        `Start-Sleep -Milliseconds 500;`,
-        `Start-Process -FilePath '${installerPath}' -ArgumentList '/S' -Wait;`,
-        `Start-Sleep -Seconds 2;`,
-        `if (-not (Get-Process -Name 'Improx Monitoring System' -ErrorAction SilentlyContinue)) {`,
-        `  if (Test-Path '${exePath}') { Start-Process -FilePath '${exePath}' }`,
-        `}`
-      ].join(' ');
+      const escapeBat = (val: string) => val.replace(/%/g, '%%');
 
-      const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], {
+      // Write an independent batch updater script with logging so Electron exit never interrupts setup
+      const batLines = [
+        '@echo off',
+        'setlocal',
+        `set "INSTALLER=${escapeBat(installerPath)}"`,
+        `set "EXE_PATH=${escapeBat(exePath)}"`,
+        `set "LOCAL_EXE=%LOCALAPPDATA%\\Programs\\improx-monitor-agent\\Improx Monitoring System.exe"`,
+        `set "ALT_EXE=%LOCALAPPDATA%\\Programs\\Improx Monitoring System\\Improx Monitoring System.exe"`,
+        `set "LOG_FILE=${escapeBat(logPath)}"`,
+        'echo [%DATE% %TIME%] Starting update script > "%LOG_FILE%"',
+        'timeout /t 2 /nobreak >nul',
+        'taskkill /F /IM "Improx Monitoring System.exe" /T >> "%LOG_FILE%" 2>&1',
+        'taskkill /F /IM "tracker_engine.exe" /T >> "%LOG_FILE%" 2>&1',
+        'taskkill /F /IM "native_tracker.exe" /T >> "%LOG_FILE%" 2>&1',
+        'timeout /t 1 /nobreak >nul',
+        'echo [%DATE% %TIME%] Running "%INSTALLER%" /S --updated --force-run >> "%LOG_FILE%"',
+        'start /wait "" "%INSTALLER%" /S --updated --force-run >> "%LOG_FILE%" 2>&1',
+        'echo [%DATE% %TIME%] Installer exit code: %errorlevel% >> "%LOG_FILE%"',
+        'timeout /t 3 /nobreak >nul',
+        'tasklist /FI "IMAGENAME eq Improx Monitoring System.exe" 2>nul | find /I "Improx Monitoring System.exe" >nul',
+        'if errorlevel 1 (',
+        '  echo [%DATE% %TIME%] Launching updated agent via fallback... >> "%LOG_FILE%"',
+        '  if exist "%EXE_PATH%" (',
+        '    start "" "%EXE_PATH%"',
+        '  ) else if exist "%LOCAL_EXE%" (',
+        '    start "" "%LOCAL_EXE%"',
+        '  ) else if exist "%ALT_EXE%" (',
+        '    start "" "%ALT_EXE%"',
+        '  )',
+        ') else (',
+        '  echo [%DATE% %TIME%] Agent already running after installer relaunch. >> "%LOG_FILE%"',
+        ')',
+        '(goto) 2>nul & del /f /q "%~f0"',
+        ''
+      ];
+
+      fs.writeFileSync(cmdPath, batLines.join('\r\n'), 'utf8');
+
+      const child = spawn('cmd.exe', ['/d', '/c', 'start', '', '/min', cmdPath], {
         detached: true,
-        stdio: 'ignore'
+        stdio: 'ignore',
+        windowsHide: true
       });
       child.unref();
 
