@@ -405,7 +405,7 @@ class AgentApplication {
         );
 
     this.tray = new Tray(icon);
-    const appVer = app ? app.getVersion() : '1.0.8';
+    const appVer = app ? app.getVersion() : '1.0.9';
     this.tray.setToolTip(`Improx Monitoring Agent v${appVer}`);
     this.updateTrayMenu();
 
@@ -430,7 +430,7 @@ class AgentApplication {
         : '🟢 Tracking (Active)'
       : '🔴 Paused';
 
-    const appVer = app ? app.getVersion() : '1.0.8';
+    const appVer = app ? app.getVersion() : '1.0.9';
     const contextMenu = Menu.buildFromTemplate([
       { label: `Improx Monitoring v${appVer}`, enabled: false },
       { label: 'Employee: ' + employeeName, enabled: false },
@@ -726,7 +726,7 @@ class AgentApplication {
         totalIdleSeconds: this.totalIdleSeconds,
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
         idleHoursFormatted: this.formatSeconds(this.totalIdleSeconds),
-        appVersion: app ? app.getVersion() : '1.0.8',
+        appVersion: app ? app.getVersion() : '1.0.9',
         userSettings: this.userSettings
       });
     }
@@ -799,7 +799,7 @@ class AgentApplication {
         serverUrl: this.serverUrl,
         activeHoursFormatted: this.formatSeconds(this.totalActiveSeconds),
         idleHoursFormatted: this.formatSeconds(this.totalIdleSeconds),
-        appVersion: app ? app.getVersion() : '1.0.8',
+        appVersion: app ? app.getVersion() : '1.0.9',
         userSettings: this.userSettings,
         teamSettings: {
           screenshotsPerHour: Math.round(60 / this.screenshotIntervalMinutes),

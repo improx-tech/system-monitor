@@ -1234,8 +1234,12 @@ function setRunningState(running, paused = false, pauseReason = '', pauseStarted
 
   const stopwatchBar = document.getElementById('stopwatchBar');
   const stopwatchLabel = document.getElementById('stopwatchLabel');
+  const greetingSubtitle = document.getElementById('greetingSubtitle');
 
   if (running && !paused) {
+    if (greetingSubtitle) {
+      greetingSubtitle.textContent = 'Currently tracking your active work & productivity.';
+    }
     stopBreakTimer();
     if (btnPlay) {
       btnPlay.classList.add('hidden');
@@ -1259,6 +1263,9 @@ function setRunningState(running, paused = false, pauseReason = '', pauseStarted
     if (headerStatusDot) headerStatusDot.style.background = '#22c55e';
     startDigitalTimer();
   } else if (paused) {
+    if (greetingSubtitle) {
+      greetingSubtitle.textContent = `Tracking is paused (${pauseReason || 'Break'}). Click RESUME WORK when you're back.`;
+    }
     stopDigitalTimer();
     startBreakTimer(pauseReason, pauseStartedAt);
 
@@ -1281,6 +1288,9 @@ function setRunningState(running, paused = false, pauseReason = '', pauseStarted
     }
     if (headerStatusDot) headerStatusDot.style.background = '#f59e0b';
   } else {
+    if (greetingSubtitle) {
+      greetingSubtitle.innerHTML = 'Your activity and work time will be tracked when you click <strong>START WORK</strong>.';
+    }
     stopBreakTimer();
     if (btnPlay) {
       btnPlay.classList.remove('hidden');
