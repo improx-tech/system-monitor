@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { api, API_BASE_URL } from '../services/api';
+import { api } from '../services/api';
 import { TimesheetRecord } from '../types';
 import { formatHoursToTime, getTodayLocalDateString } from '../utils/format';
+import { downloadAuthenticatedFile } from '../utils/download';
 import { CalendarCheck, Download, RefreshCw, Trash2, Camera, ChevronDown, ChevronUp, Clock, UserCheck } from 'lucide-react';
 
 export const Timesheets: React.FC = () => {
@@ -56,9 +57,16 @@ export const Timesheets: React.FC = () => {
     }
   };
 
-  const handleExportCSV = () => {
-    const url = `${API_BASE_URL}/api/admin/timesheets/export-csv?date=${selectedDate}`;
-    window.open(url, '_blank');
+  const handleExportCSV = async () => {
+    try {
+      await downloadAuthenticatedFile(
+        '/admin/timesheets/export-csv',
+        { date: selectedDate },
+        `timesheet-export-${selectedDate}.csv`
+      );
+    } catch (err: any) {
+      alert(err?.message || 'Failed to export CSV');
+    }
   };
 
   const handleDeleteTimesheet = async (id: string, employeeName: string) => {

@@ -4,6 +4,7 @@ import { ScreenshotItem, Employee } from '../types';
 import { ScreenshotModal } from '../components/ScreenshotModal';
 import { getStoredEmployeeId, setStoredEmployeeId } from '../utils/selection';
 import { getTodayLocalDateString } from '../utils/format';
+import { downloadAuthenticatedFile } from '../utils/download';
 import { Image as ImageIcon, Download, User, RefreshCw, AppWindow } from 'lucide-react';
 
 export const Screenshots: React.FC = () => {
@@ -47,10 +48,18 @@ export const Screenshots: React.FC = () => {
     return () => clearInterval(interval);
   }, [selectedUserId, selectedDate]);
 
-  const handleDownloadZip = () => {
-    let url = `${API_BASE_URL}/api/admin/screenshots/export-zip?date=${selectedDate}`;
-    if (selectedUserId) url += `&userId=${selectedUserId}`;
-    window.open(url, '_blank');
+  const handleDownloadZip = async () => {
+    try {
+      const params: Record<string, string> = { date: selectedDate };
+      if (selectedUserId) params.userId = selectedUserId;
+      await downloadAuthenticatedFile(
+        '/admin/screenshots/export-zip',
+        params,
+        `screenshots-${selectedDate}-${selectedUserId || 'all'}.zip`
+      );
+    } catch (err: any) {
+      alert(err?.message || 'Failed to download screenshots ZIP');
+    }
   };
 
   const currentModalScreenshot = activeModalIndex !== null ? screenshots[activeModalIndex] : null;

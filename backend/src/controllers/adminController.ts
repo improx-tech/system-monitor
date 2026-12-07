@@ -1481,29 +1481,43 @@ export async function exportTimesheetsCSV(req: Request, res: Response) {
       orderBy: [{ date: 'desc' }, { user: { name: 'asc' } }]
     });
 
+    const now = new Date();
+    const csvCell = (val: string | null | undefined) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const formatCsvTime = (d?: Date | null) =>
+      d
+        ? d.toLocaleTimeString('en-US', {
+            timeZone: COMPANY_TIMEZONE,
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit'
+          })
+        : 'N/A';
+
     const headers = ['Employee Name', 'Email', 'Department', 'Shift', 'Date', 'Clock In', 'Clock Out', 'Active Hours', 'Idle Hours', 'Total Hours', 'Productivity %', 'Status'];
     const rows = records.map(r => {
-      const act = (r.totalActiveSeconds / 3600).toFixed(2);
-      const totalBreakSec = (r.totalIdleSeconds || 0) + ((r as any).manualPauseSeconds || 0);
-      const idl = (totalBreakSec / 3600).toFixed(2);
-      const tot = (r.totalWorkSeconds / 3600).toFixed(2);
-      const score = Number(tot) > 0 ? Math.round((Number(act) / Number(tot)) * 100) : 0;
-      const inTime = r.clockInAt ? new Date(r.clockInAt).toLocaleTimeString() : 'N/A';
-      const outTime = r.clockOutAt ? new Date(r.clockOutAt).toLocaleTimeString() : 'N/A';
+      const sanitized = sanitizeAttendanceTimes(r, now, r.user?.shift);
+      const act = (sanitized.totalActiveSeconds / 3600).toFixed(2);
+      const idl = (sanitized.combinedBreakSeconds / 3600).toFixed(2);
+      const tot = (sanitized.totalWorkSeconds / 3600).toFixed(2);
+      const score = sanitized.totalWorkSeconds > 0
+        ? Math.min(100, Math.round((sanitized.totalActiveSeconds / sanitized.totalWorkSeconds) * 100))
+        : 0;
+      const inTime = formatCsvTime(r.clockInAt);
+      const outTime = formatCsvTime(r.clockOutAt);
 
       return [
-        '"' + r.user.name + '"',
-        '"' + r.user.email + '"',
-        '"' + r.user.department + '"',
-        '"' + r.user.shift + '"',
-        '"' + r.date + '"',
-        '"' + inTime + '"',
-        '"' + outTime + '"',
+        csvCell(r.user.name),
+        csvCell(r.user.email),
+        csvCell(r.user.department),
+        csvCell(r.user.shift),
+        csvCell(r.date),
+        csvCell(inTime),
+        csvCell(outTime),
         act,
         idl,
         tot,
         score + '%',
-        '"' + r.status + '"'
+        csvCell(r.status)
       ].join(',');
     });
 
