@@ -6,6 +6,7 @@ import { extractYouTubeVideoTitle } from '../config/appCategories';
 import {
   getCompanyTodayString,
   getDayBounds,
+  getShiftDateString,
   getShiftDayBounds,
   resolveEffectiveShiftDate,
   sanitizeAttendanceTimes
@@ -538,6 +539,22 @@ export async function getMyDetailedReports(req: AuthenticatedRequest, res: Respo
     const detailedRows: any[] = [];
     let currentBlock: any = null;
 
+    const toEmployeeDetailedRow = (block: any) => {
+      const durationMins = Math.max(1, Math.round((block.lastTime.getTime() - block.startTime.getTime()) / 60000));
+      return {
+        id: block.id,
+        date: block.dateStr,
+        employeeName: block.userName,
+        project: 'No project',
+        from: block.startTime.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }),
+        to: block.lastTime.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }),
+        startTime: block.startTime.toISOString(),
+        endTime: block.lastTime.toISOString(),
+        durationMinutes: durationMins,
+        activityPercent: Math.min(100, Math.round((block.activeCount / (block.totalCount || 1)) * 100))
+      };
+    };
+
     for (const act of activities) {
       const actTime = new Date(act.recordedAt);
       const appTitle = act.appName || act.windowTitle || 'vs code';
@@ -548,25 +565,13 @@ export async function getMyDetailedReports(req: AuthenticatedRequest, res: Respo
         actTime.getTime() - currentBlock.lastTime.getTime() > 10 * 60 * 1000
       ) {
         if (currentBlock) {
-          const durationMins = Math.max(1, Math.round((currentBlock.lastTime.getTime() - currentBlock.startTime.getTime()) / 60000));
-          detailedRows.push({
-            id: currentBlock.id,
-            date: currentBlock.dateStr,
-            employeeName: currentBlock.userName,
-            project: 'No project',
-            from: currentBlock.startTime.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }),
-            to: currentBlock.lastTime.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }),
-            startTime: currentBlock.startTime.toISOString(),
-            endTime: currentBlock.lastTime.toISOString(),
-            durationMinutes: durationMins,
-            activityPercent: Math.min(100, Math.round(((currentBlock.activeCount || 1) / (currentBlock.totalCount || 1)) * 100))
-          });
+          detailedRows.push(toEmployeeDetailedRow(currentBlock));
         }
 
         currentBlock = {
           id: act.id,
           userName: act.user.name,
-          dateStr: act.recordedAt.toISOString().split('T')[0],
+          dateStr: getShiftDateString(actTime, user?.shift),
           taskName: appTitle,
           startTime: actTime,
           lastTime: actTime,
@@ -581,19 +586,7 @@ export async function getMyDetailedReports(req: AuthenticatedRequest, res: Respo
     }
 
     if (currentBlock) {
-      const durationMins = Math.max(1, Math.round((currentBlock.lastTime.getTime() - currentBlock.startTime.getTime()) / 60000));
-      detailedRows.push({
-        id: currentBlock.id,
-        date: currentBlock.dateStr,
-        employeeName: currentBlock.userName,
-        project: 'No project',
-        from: currentBlock.startTime.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }),
-        to: currentBlock.lastTime.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }),
-        startTime: currentBlock.startTime.toISOString(),
-        endTime: currentBlock.lastTime.toISOString(),
-        durationMinutes: durationMins,
-        activityPercent: Math.min(100, Math.round(((currentBlock.activeCount || 1) / (currentBlock.totalCount || 1)) * 100))
-      });
+      detailedRows.push(toEmployeeDetailedRow(currentBlock));
     }
 
     for (const off of offlineRecords) {

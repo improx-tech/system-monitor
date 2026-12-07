@@ -20,6 +20,7 @@ export const Timeline: React.FC = () => {
   const [selectedUserId, setSelectedUserId] = useState<string>(getStoredEmployeeId());
   const [selectedDate, setSelectedDate] = useState<string>(getTodayLocalDateString());
   const [timelineData, setTimelineData] = useState<{
+    date?: string;
     user: any;
     attendance: any;
     intervals: TimelineInterval[];
@@ -235,7 +236,7 @@ export const Timeline: React.FC = () => {
                 currentTask: activeTimeline.user?.currentTask
               }
             }
-            date={selectedDate}
+            date={activeTimeline?.date || selectedDate}
             attendance={activeTimeline.attendance}
             intervals={activeTimeline.intervals || []}
             activityBlocks={activeTimeline.activityBlocks || []}

@@ -8,6 +8,7 @@ import { prisma } from '../config/prisma';
 import { config } from '../config/environment';
 import { extractYouTubeVideoTitle } from '../config/appCategories';
 import {
+  COMPANY_TIMEZONE,
   getCompanyTodayString,
   getDayBounds,
   getShiftDateString,
@@ -16,6 +17,68 @@ import {
   sanitizeAttendanceTimes
 } from '../utils/timeZone';
 import { socketService } from '../services/socketService';
+
+/**
+ * Resolves company-IST (or shift-aware when userId is provided) date boundaries
+ * so analytics, reports, and exports never split shifts along UTC midnight.
+ */
+async function resolveQueryDateBounds(
+  userId?: string,
+  date?: string,
+  startDate?: string,
+  endDate?: string
+): Promise<{ queryDate: string; startOfDay: Date; endOfDay: Date; userShift: string | null }> {
+  let userShift: string | null = null;
+  if (userId) {
+    const targetUser = await prisma.user.findUnique({ where: { id: userId }, select: { shift: true } });
+    userShift = targetUser?.shift || null;
+  }
+
+  const queryDate = resolveEffectiveShiftDate(date, userShift);
+  if (startDate && endDate) {
+    const startBounds = userId ? getShiftDayBounds(startDate, userShift) : getDayBounds(startDate);
+    const endBounds = userId ? getShiftDayBounds(endDate, userShift) : getDayBounds(endDate);
+    return {
+      queryDate,
+      startOfDay: startBounds.startOfDay,
+      endOfDay: endBounds.endOfDay,
+      userShift
+    };
+  }
+
+  const { startOfDay, endOfDay } = userId ? getShiftDayBounds(queryDate, userShift) : getDayBounds(queryDate);
+  return { queryDate, startOfDay, endOfDay, userShift };
+}
+
+function buildDetailedReportRow(block: {
+  id: string;
+  dateStr: string;
+  userName: string;
+  taskName: string;
+  startTime: Date;
+  lastTime: Date;
+  activeCount: number;
+  totalCount: number;
+}) {
+  const durationMins = Math.max(1, Math.round((block.lastTime.getTime() - block.startTime.getTime()) / 60000));
+  const formatIstTime = (d: Date) =>
+    d.toLocaleTimeString('en-US', {
+      timeZone: COMPANY_TIMEZONE,
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  return {
+    id: block.id,
+    date: block.dateStr,
+    employeeName: block.userName,
+    project: 'No project',
+    note: block.taskName,
+    from: formatIstTime(block.startTime),
+    to: formatIstTime(block.lastTime),
+    durationMinutes: durationMins,
+    activityPercent: Math.min(100, Math.round((block.activeCount / (block.totalCount || 1)) * 100))
+  };
+}
 
 // Dashboard Overview Statistics
 export async function getDashboardStats(req: Request, res: Response) {
@@ -99,10 +162,13 @@ export async function getDashboardStats(req: Request, res: Response) {
         where: {
           date: dateStr,
           user: { role: 'EMPLOYEE', isActive: true }
+        },
+        include: {
+          user: { select: { shift: true } }
         }
       });
 
-      const sanitizedDay = dayRecords.map(r => sanitizeAttendanceTimes(r, d));
+      const sanitizedDay = dayRecords.map(r => sanitizeAttendanceTimes(r, d, r.user?.shift));
       const dayActiveSec = sanitizedDay.reduce((sum, r) => sum + r.totalActiveSeconds, 0);
       const dayIdleSec = sanitizedDay.reduce((sum, r) => sum + r.combinedBreakSeconds, 0);
 
@@ -665,11 +731,10 @@ export async function getScreenshots(req: Request, res: Response) {
 
         let activityPercent = 0;
         if (!shot.isIdle && (totalKeys > 0 || totalClicks > 0)) {
-          const keyScore = (totalKeys / 70) * 60;
-          const clickScore = (totalClicks / 25) * 40;
-          activityPercent = Math.round(keyScore + clickScore);
+          const keyScore = Math.min(1.0, totalKeys / 70);
+          const clickScore = Math.min(1.0, totalClicks / 25);
+          activityPercent = Math.min(100, Math.max(0, Math.round((keyScore * 60) + (clickScore * 40))));
         }
-        activityPercent = Math.min(100, Math.max(0, activityPercent));
 
         return {
           ...shot,
@@ -695,10 +760,7 @@ export async function getScreenshots(req: Request, res: Response) {
 export async function exportScreenshotsZip(req: Request, res: Response) {
   try {
     const { userId, date } = req.query as { userId?: string; date?: string };
-    const queryDate = date || new Date().toISOString().split('T')[0];
-
-    const startOfDay = new Date(queryDate + 'T00:00:00.000Z');
-    const endOfDay = new Date(queryDate + 'T23:59:59.999Z');
+    const { queryDate, startOfDay, endOfDay } = await resolveQueryDateBounds(userId, date);
 
     const whereClause: any = {
       takenAt: { gte: startOfDay, lte: endOfDay }
@@ -1206,9 +1268,7 @@ export async function getActivityTimeline(req: Request, res: Response) {
 export async function getAppAnalytics(req: Request, res: Response) {
   try {
     const { userId, date } = req.query as { userId?: string; date?: string };
-    const queryDate = date || new Date().toISOString().split('T')[0];
-    const startOfDay = new Date(queryDate + 'T00:00:00.000Z');
-    const endOfDay = new Date(queryDate + 'T23:59:59.999Z');
+    const { queryDate, startOfDay, endOfDay } = await resolveQueryDateBounds(userId, date);
 
     const whereClause: any = {
       recordedAt: { gte: startOfDay, lte: endOfDay },
@@ -1251,9 +1311,7 @@ export async function getAppAnalytics(req: Request, res: Response) {
 export async function getWebAnalytics(req: Request, res: Response) {
   try {
     const { userId, date } = req.query as { userId?: string; date?: string };
-    const queryDate = date || new Date().toISOString().split('T')[0];
-    const startOfDay = new Date(queryDate + 'T00:00:00.000Z');
-    const endOfDay = new Date(queryDate + 'T23:59:59.999Z');
+    const { queryDate, startOfDay, endOfDay } = await resolveQueryDateBounds(userId, date);
 
     const whereClause: any = {
       recordedAt: { gte: startOfDay, lte: endOfDay },
@@ -1613,26 +1671,18 @@ export async function updateSettings(req: Request, res: Response) {
 export async function getYouTubeAnalytics(req: Request, res: Response) {
   try {
     const { userId, date, startDate, endDate } = req.query as { userId?: string; date?: string; startDate?: string; endDate?: string };
-    const queryDate = date || new Date().toISOString().split('T')[0];
+    const { queryDate, startOfDay, endOfDay } = await resolveQueryDateBounds(userId, date, startDate, endDate);
 
     const whereClause: any = {
       OR: [
         { domain: { contains: 'youtube', mode: 'insensitive' } },
         { windowTitle: { contains: 'YouTube', mode: 'insensitive' } }
-      ]
+      ],
+      recordedAt: {
+        gte: startOfDay,
+        lte: endOfDay
+      }
     };
-
-    if (startDate && endDate) {
-      whereClause.recordedAt = {
-        gte: new Date(startDate + 'T00:00:00.000Z'),
-        lte: new Date(endDate + 'T23:59:59.999Z')
-      };
-    } else {
-      whereClause.recordedAt = {
-        gte: new Date(queryDate + 'T00:00:00.000Z'),
-        lte: new Date(queryDate + 'T23:59:59.999Z')
-      };
-    }
 
     if (userId) whereClause.userId = userId;
 
@@ -1771,26 +1821,21 @@ export async function deleteOfflineTimeAdmin(req: Request, res: Response) {
 export async function getDetailedReports(req: Request, res: Response) {
   try {
     const { userId, date, dateFrom, dateTo } = req.query as { userId?: string; date?: string; dateFrom?: string; dateTo?: string };
+    const { queryDate: targetDate, startOfDay, endOfDay, userShift } = await resolveQueryDateBounds(
+      userId,
+      date,
+      dateFrom,
+      dateTo
+    );
 
-    const targetDate = date || new Date().toISOString().split('T')[0];
-    const whereClause: any = {};
+    const whereClause: any = {
+      recordedAt: { gte: startOfDay, lte: endOfDay }
+    };
     if (userId) whereClause.userId = userId;
-
-    if (dateFrom && dateTo) {
-      whereClause.recordedAt = {
-        gte: new Date(`${dateFrom}T00:00:00.000Z`),
-        lte: new Date(`${dateTo}T23:59:59.999Z`)
-      };
-    } else {
-      whereClause.recordedAt = {
-        gte: new Date(`${targetDate}T00:00:00.000Z`),
-        lte: new Date(`${targetDate}T23:59:59.999Z`)
-      };
-    }
 
     const activities = await prisma.activityLog.findMany({
       where: whereClause,
-      include: { user: { select: { id: true, name: true, email: true } } },
+      include: { user: { select: { id: true, name: true, email: true, shift: true } } },
       orderBy: { recordedAt: 'asc' }
     });
 
@@ -1819,25 +1864,15 @@ export async function getDetailedReports(req: Request, res: Response) {
         actTime.getTime() - currentBlock.lastTime.getTime() > 10 * 60 * 1000
       ) {
         if (currentBlock) {
-          const durationMins = Math.max(1, Math.round((currentBlock.lastTime.getTime() - currentBlock.startTime.getTime()) / 60000));
-          detailedRows.push({
-            id: currentBlock.id,
-            date: currentBlock.dateStr,
-            employeeName: currentBlock.userName,
-            project: 'No project',
-            note: currentBlock.taskName,
-            from: currentBlock.startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            to: currentBlock.lastTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            durationMinutes: durationMins,
-            activityPercent: Math.min(100, Math.round(((currentBlock.activeCount || 1) / (currentBlock.totalCount || 1)) * 100))
-          });
+          detailedRows.push(buildDetailedReportRow(currentBlock));
         }
 
+        const effectiveShift = userId ? userShift : act.user?.shift;
         currentBlock = {
           id: act.id,
           userId: act.userId,
           userName: act.user.name,
-          dateStr: act.recordedAt.toISOString().split('T')[0],
+          dateStr: effectiveShift ? getShiftDateString(actTime, effectiveShift) : getCompanyTodayString(actTime),
           taskName: appTitle,
           startTime: actTime,
           lastTime: actTime,
@@ -1852,18 +1887,7 @@ export async function getDetailedReports(req: Request, res: Response) {
     }
 
     if (currentBlock) {
-      const durationMins = Math.max(1, Math.round((currentBlock.lastTime.getTime() - currentBlock.startTime.getTime()) / 60000));
-      detailedRows.push({
-        id: currentBlock.id,
-        date: currentBlock.dateStr,
-        employeeName: currentBlock.userName,
-        project: 'No project',
-        note: currentBlock.taskName,
-        from: currentBlock.startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        to: currentBlock.lastTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        durationMinutes: durationMins,
-        activityPercent: Math.min(100, Math.round(((currentBlock.activeCount || 1) / (currentBlock.totalCount || 1)) * 100))
-      });
+      detailedRows.push(buildDetailedReportRow(currentBlock));
     }
 
     // Add Offline entries to detailed rows
@@ -1920,9 +1944,7 @@ export async function getDetailedReports(req: Request, res: Response) {
 export async function getActivityStream(req: Request, res: Response) {
   try {
     const { userId, date, limit } = req.query as { userId?: string; date?: string; limit?: string };
-    const queryDate = date || new Date().toISOString().split('T')[0];
-    const startOfDay = new Date(queryDate + 'T00:00:00.000Z');
-    const endOfDay = new Date(queryDate + 'T23:59:59.999Z');
+    const { startOfDay, endOfDay } = await resolveQueryDateBounds(userId, date);
 
     const whereClause: any = {
       recordedAt: { gte: startOfDay, lte: endOfDay }
