@@ -20,10 +20,17 @@ win:
   icon: assets/icon.ico
 mac:
   target:
-    - zip
-    - dmg
+    - target: dmg
+      arch:
+        - universal
+  icon: assets/icon-mac.png
   category: public.app-category.business
+  hardenedRuntime: false
+  gatekeeperAssess: false
   identity: null
+  extendInfo:
+    NSScreenCaptureUsageDescription: "Improx Monitoring System captures periodic work screenshots during active shifts."
+    NSAppleEventsUsageDescription: "Improx Monitoring System reads the active window title for productivity tracking."
 nsis:
   oneClick: true
   perMachine: false

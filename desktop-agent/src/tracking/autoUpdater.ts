@@ -79,6 +79,7 @@ export class AutoUpdateManager {
   }
 
   public startPeriodicChecks() {
+    if (process.platform !== 'win32') return;
     if (this.checkTimer) clearInterval(this.checkTimer);
     // Stagger initial check between 10s and 45s so 500 office machines don't spike the server simultaneously
     const initialJitterMs = 10000 + Math.floor(Math.random() * 35000);
@@ -98,6 +99,7 @@ export class AutoUpdateManager {
    * Spreads downloads across 5s-180s to avoid thundering herd on 500 PCs while updating quickly.
    */
   public notifyServerVersion(remoteVersion?: string, minRequiredVersion?: string) {
+    if (process.platform !== 'win32') return;
     if (minRequiredVersion && this.isHigherVersion(minRequiredVersion, this.minRequiredVersion)) {
       this.minRequiredVersion = minRequiredVersion;
     }
@@ -128,6 +130,16 @@ export class AutoUpdateManager {
   }
 
   public async checkForUpdates(manual: boolean = false): Promise<boolean> {
+    if (process.platform !== 'win32') {
+      if (manual) {
+        this.emitStatus({
+          status: 'up-to-date',
+          message: `You are on v${this.currentVersion}. macOS updates are installed via DMG.`
+        });
+      }
+      return false;
+    }
+
     if (manual && this.staggeredCheckTimer) {
       clearTimeout(this.staggeredCheckTimer);
       this.staggeredCheckTimer = null;

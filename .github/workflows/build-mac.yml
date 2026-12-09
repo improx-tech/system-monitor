@@ -4,10 +4,14 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'desktop-agent/**'
+      - '.github/workflows/build-mac.yml'
   workflow_dispatch:
 
 jobs:
   build-mac:
+    name: Build Universal macOS DMG
     runs-on: macos-latest
 
     steps:
@@ -19,14 +23,67 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install Dependencies & Build DMG
+      - name: Install Dependencies & Build Universal DMG
         run: |
           cd desktop-agent
           npm install
           npm run dist:mac
+          ls -lh release/*.dmg
 
       - name: Upload macOS DMG Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Improx-Agent-Setup-macOS-DMG
           path: desktop-agent/release/*.dmg
+
+  upload-to-vps:
+    name: Upload macOS DMG to VPS
+    needs: build-mac
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Download macOS DMG Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Improx-Agent-Setup-macOS-DMG
+          path: dmg-dist
+
+      - name: Check VPS Secrets
+        id: check_secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          if [ -n "$VPS_HOST" ] && [ -n "$VPS_USER" ] && [ -n "$VPS_PASSWORD" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "VPS secrets not configured; skipping VPS upload."
+          fi
+
+      - name: Prepare VPS updates directory
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: 22
+          script: |
+            set -e
+            mkdir -p /root/improx-monitor/backend/updates
+            rm -f /root/improx-monitor/backend/updates/*.dmg
+
+      - name: Copy macOS DMG to VPS
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: 22
+          source: "dmg-dist/*.dmg"
+          target: "/root/improx-monitor/backend/updates"
+          strip_components: 1
