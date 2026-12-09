@@ -188,21 +188,48 @@ app.get(['/download/agent-fix', '/api/download/agent-fix'], (req, res) => {
   return res.status(200).send(lines.join('\r\n'));
 });
 
-// Direct Desktop Agent Download Route (macOS .dmg)
-app.get(['/download/agent/mac', '/api/download/agent/mac'], (req, res) => {
-  const possiblePaths = [
-    path.join(updatesDir, 'Improx Monitoring System-1.0.0.dmg'),
-    path.join(updatesDir, 'Improx-Agent-Setup.dmg'),
-    path.join(__dirname, '../../desktop-agent/release/Improx Monitoring System-1.0.0.dmg')
+function getLatestMacInstaller(): string | null {
+  const parseSemver = (name: string): [number, number, number] => {
+    const m = name.match(/(\d+)\.(\d+)\.(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+  };
+
+  const searchDirs = [
+    updatesDir,
+    path.join(__dirname, '../downloads'),
+    path.join(__dirname, '../../desktop-agent/release')
   ];
 
-  let foundPath = '';
-  for (const p of possiblePaths) {
-    if (fs.existsSync(p)) {
-      foundPath = p;
-      break;
+  for (const dir of searchDirs) {
+    if (!fs.existsSync(dir)) continue;
+    const dmgFiles = fs.readdirSync(dir)
+      .filter((f) => f.toLowerCase().endsWith('.dmg'))
+      .map((f) => {
+        const fullPath = path.join(dir, f);
+        return {
+          fullPath,
+          ver: parseSemver(f),
+          mtimeMs: fs.statSync(fullPath).mtimeMs
+        };
+      })
+      .sort((a, b) => {
+        for (let i = 0; i < 3; i++) {
+          if (b.ver[i] !== a.ver[i]) return b.ver[i] - a.ver[i];
+        }
+        return b.mtimeMs - a.mtimeMs;
+      });
+
+    if (dmgFiles.length > 0) {
+      return dmgFiles[0].fullPath;
     }
   }
+
+  return null;
+}
+
+// Direct Desktop Agent Download Route (macOS .dmg)
+app.get(['/download/agent/mac', '/api/download/agent/mac'], (req, res) => {
+  const foundPath = getLatestMacInstaller();
 
   if (foundPath) {
     res.download(foundPath, 'Improx-Agent-Setup.dmg');

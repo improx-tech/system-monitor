@@ -262,49 +262,56 @@ export class NativeTrackerSupervisor {
   }
 
   private async getMacSample(): Promise<TrackerSample> {
+    const idleSeconds = powerMonitor ? powerMonitor.getSystemIdleTime() : 0;
+    const isIdle = idleSeconds >= this.idleThresholdSeconds;
+    const hasRecentInput = !isIdle && idleSeconds < 30;
+    const clicks = hasRecentInput ? 1 : 0;
+    const keys = hasRecentInput ? 1 : 0;
+
     return new Promise((resolve) => {
       const script = `tell application "System Events"
         set frontApp to first application process whose frontmost is true
         set frontAppName to name of frontApp
-        tell process frontAppName
-          if exists (window 1) then
-            set windowTitle to name of window 1
-          else
-            set windowTitle to frontAppName
-          end if
-        end tell
+        set winTitle to frontAppName
+        try
+          tell process frontAppName
+            if exists (window 1) then
+              set winTitle to name of window 1
+            end if
+          end tell
+        end try
       end tell
-      return frontAppName & "|||" & windowTitle`;
+      return frontAppName & "|||" & winTitle`;
 
       const child = spawn('osascript', ['-e', script]);
       let out = '';
       child.stdout.on('data', (data) => (out += data.toString()));
       child.on('close', () => {
         const parts = out.trim().split('|||');
-        const appName = parts[0] || 'Finder';
-        const windowTitle = parts[1] || appName;
-        const domain = extractDomainFromTitle(windowTitle);
+        const rawAppName = parts[0] || 'Finder';
+        const rawWindowTitle = parts[1] || rawAppName;
+        const domain = extractDomainFromTitle(rawWindowTitle);
 
         resolve({
-          appName,
-          processName: appName,
-          windowTitle,
-          domain,
-          clicks: 1,
-          keys: 1,
-          isIdle: false
+          appName: isIdle ? 'Away / Idle Break' : rawAppName,
+          processName: rawAppName,
+          windowTitle: isIdle ? 'Idle Break' : rawWindowTitle,
+          domain: isIdle ? null : domain,
+          clicks,
+          keys,
+          isIdle
         });
       });
 
       child.on('error', () => {
         resolve({
-          appName: 'Finder',
+          appName: isIdle ? 'Away / Idle Break' : 'Finder',
           processName: 'Finder',
-          windowTitle: 'Desktop',
+          windowTitle: isIdle ? 'Idle Break' : 'Desktop',
           domain: null,
-          clicks: 0,
-          keys: 0,
-          isIdle: false
+          clicks,
+          keys,
+          isIdle
         });
       });
     });

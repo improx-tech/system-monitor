@@ -380,11 +380,12 @@ class AgentApplication {
   }
 
   private createTray() {
+    const iconFile = process.platform === 'darwin' ? 'assets/icon.png' : 'assets/icon.ico';
     const iconCandidates = [
-      path.join(__dirname, '../assets/icon.ico'),
-      path.join(__dirname, '../../assets/icon.ico'),
-      path.join(process.resourcesPath || '.', 'assets/icon.ico'),
-      path.join(app ? app.getAppPath() : '.', 'assets/icon.ico')
+      path.join(__dirname, `../${iconFile}`),
+      path.join(__dirname, `../../${iconFile}`),
+      path.join(process.resourcesPath || '.', iconFile),
+      path.join(app ? app.getAppPath() : '.', iconFile)
     ];
 
     let iconPath = '';
@@ -395,7 +396,7 @@ class AgentApplication {
       }
     }
 
-    const icon = iconPath
+    let icon = iconPath
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createFromBuffer(
           Buffer.from(
@@ -403,6 +404,9 @@ class AgentApplication {
             'base64'
           )
         );
+    if (process.platform === 'darwin' && !icon.isEmpty()) {
+      icon = icon.resize({ width: 18, height: 18 });
+    }
 
     this.tray = new Tray(icon);
     const appVer = app ? app.getVersion() : '1.0.10';
