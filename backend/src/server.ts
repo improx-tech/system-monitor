@@ -238,6 +238,73 @@ app.get(['/download/agent/mac', '/api/download/agent/mac'], (req, res) => {
   }
 });
 
+// One-Line macOS Installer Script (curl -fsSL https://monitor.improxtech.com/api/download/agent/mac-install | bash)
+app.get(['/download/agent/mac-install', '/api/download/agent/mac-install'], (req, res) => {
+  const foundPath = getLatestMacInstaller();
+  if (!foundPath) {
+    return res.status(404).send('#!/usr/bin/env bash\necho "ERROR: macOS Agent .dmg not found on server." >&2\nexit 1\n');
+  }
+
+  const forwardedProto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim();
+  const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || 'monitor.improxtech.com';
+  const proto = host.includes('improxtech.com') ? 'https' : (forwardedProto || req.protocol || 'https');
+  const downloadUrl = `${proto}://${host}/api/download/agent/mac`;
+
+  const lines = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    '',
+    'echo "============================================================"',
+    'echo "  Improx Monitoring System - macOS Installer"',
+    'echo "============================================================"',
+    `DMG_URL="${downloadUrl}"`,
+    'TMP_DIR="$(mktemp -d /private/tmp/improx_dl.XXXXXX)"',
+    'MNT_DIR="/private/tmp/improx_mnt_$$"',
+    'DMG_FILE="$TMP_DIR/Improx-Agent-Setup.dmg"',
+    'DEST_APP="/Applications/Improx Monitoring System.app"',
+    '',
+    'cleanup() {',
+    '  hdiutil detach "$MNT_DIR" -quiet 2>/dev/null || hdiutil detach "$MNT_DIR" -force -quiet 2>/dev/null || true',
+    '  rm -rf "$TMP_DIR" 2>/dev/null || true',
+    '}',
+    'trap cleanup EXIT',
+    '',
+    'echo "[1/4] Downloading universal macOS installer..."',
+    'curl -fL --progress-bar "$DMG_URL" -o "$DMG_FILE"',
+    'xattr -cr "$DMG_FILE" 2>/dev/null || true',
+    '',
+    'echo "[2/4] Mounting disk image..."',
+    'hdiutil attach "$DMG_FILE" -nobrowse -quiet -mountpoint "$MNT_DIR"',
+    'APP_SRC="$(find "$MNT_DIR" -maxdepth 2 -name "*.app" | head -n 1)"',
+    'if [ -z "$APP_SRC" ]; then',
+    '  echo "ERROR: Could not find .app inside downloaded DMG." >&2',
+    '  exit 1',
+    'fi',
+    '',
+    'echo "[3/4] Installing into /Applications..."',
+    'pkill -x "Improx Monitoring System" 2>/dev/null || true',
+    'sleep 1',
+    'if [ -w "/Applications" ]; then',
+    '  rm -rf "$DEST_APP"',
+    '  ditto "$APP_SRC" "$DEST_APP"',
+    '  xattr -cr "$DEST_APP" 2>/dev/null || true',
+    'else',
+    '  sudo rm -rf "$DEST_APP"',
+    '  sudo ditto "$APP_SRC" "$DEST_APP"',
+    '  sudo xattr -cr "$DEST_APP" 2>/dev/null || true',
+    'fi',
+    '',
+    'echo "[4/4] Launching Improx Monitoring System..."',
+    'open "$DEST_APP"',
+    'echo "SUCCESS! Improx Monitoring System installed and launched."',
+    ''
+  ];
+
+  res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+  res.setHeader('Content-Disposition', 'inline; filename="install-improx-mac.sh"');
+  return res.status(200).send(lines.join('\n'));
+});
+
 // Health check endpoint
 app.get('/api/health', (req, res) => {
   res.status(200).json({

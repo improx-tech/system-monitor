@@ -15,6 +15,7 @@ extraResources:
     to: "bin"
   - from: "assets"
     to: "assets"
+afterPack: scripts/macAfterPack.js
 win:
   target: nsis
   icon: assets/icon.ico
