@@ -11,6 +11,12 @@ exports.default = async function macAfterPack(context) {
     return;
   }
 
+  // Skip intermediate universal temp builds (x64-temp / arm64-temp) so @electron/universal sees identical CodeResources
+  if (path.basename(context.appOutDir).endsWith('-temp')) {
+    console.log(`ℹ️ Skipping ad-hoc signing for intermediate universal temp dir: ${context.appOutDir}`);
+    return;
+  }
+
   // Skip when real Apple Developer code signing is configured
   if (process.env.CSC_LINK || process.env.CSC_NAME) {
     console.log('ℹ️ Apple signing credentials detected; skipping ad-hoc signing.');
