@@ -26,7 +26,9 @@ export const DonutChart: React.FC<DonutChartProps> = ({
     );
   }
 
-  // Calculate SVG Pie / Donut SVG strokes
+  // Calculate SVG Pie / Donut strokes cleanly within viewBox bounds (r=40, strokeWidth=12 => max extent 4..96)
+  const radius = 40;
+  const circumference = 2 * Math.PI * radius;
   let accumulatedAngle = 0;
 
   const slices = data.map((item) => {
@@ -44,17 +46,17 @@ export const DonutChart: React.FC<DonutChartProps> = ({
     <div className="flex flex-col md:flex-row items-center justify-center gap-8 p-4">
       {/* SVG Donut Chart */}
       <div className="relative w-64 h-64 shrink-0 flex items-center justify-center">
-        <svg viewBox="0 0 100 100" className="w-full h-full transform -rotate-90">
+        <svg viewBox="0 0 100 100" className="w-full h-full transform -rotate-90 overflow-visible">
           {slices.map((slice, idx) => {
-            const strokeDasharray = `${(slice.percentage * 282.7) / 100} 282.7`;
-            const strokeDashoffset = -((slice.startAngle * 282.7) / 360);
+            const strokeDasharray = `${(slice.percentage * circumference) / 100} ${circumference}`;
+            const strokeDashoffset = -((slice.startAngle * circumference) / 360);
 
             return (
               <circle
                 key={idx}
                 cx="50"
                 cy="50"
-                r="45"
+                r={radius}
                 fill="transparent"
                 stroke={slice.color}
                 strokeWidth="12"
@@ -69,14 +71,14 @@ export const DonutChart: React.FC<DonutChartProps> = ({
         </svg>
 
         {/* Center Donut Label (Scrin.io Style) */}
-        <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-          <span className="text-2xl font-black text-slate-900 tracking-tight">{totalDurationFormatted}</span>
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-6">
+          <span className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">{totalDurationFormatted}</span>
           <span className="text-xs font-bold text-slate-500 mt-0.5">{totalPercentageFormatted} Active</span>
         </div>
       </div>
 
       {/* Scrin.io Legend Breakdown */}
-      <div className="flex-1 space-y-2.5 max-h-72 overflow-y-auto pr-2">
+      <div className="w-full flex-1 min-w-0 space-y-2.5 max-h-72 overflow-y-auto pr-2">
         {data.map((item, idx) => (
           <div key={idx} className="flex items-center justify-between gap-3 text-xs p-2 rounded-xl hover:bg-slate-50 transition-colors">
             <div className="flex items-center gap-2.5 min-w-0">
