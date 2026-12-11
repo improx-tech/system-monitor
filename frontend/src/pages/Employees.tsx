@@ -323,23 +323,23 @@ export const Employees: React.FC = () => {
           <div className="lg:col-span-8 space-y-6">
             {selectedEmployee ? (
               <>
-                {/* Sticky Top Employee Name + Date + Working Status Header */}
-                <div className="lg:sticky lg:top-0 z-10 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-2xl p-4 shadow-sm">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                {/* Employee Info Card (non-sticky, clean layout) */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div className="flex items-center gap-3 min-w-[240px] flex-1">
                       <div className="w-11 h-11 rounded-2xl bg-sky-600 text-white font-black flex items-center justify-center text-base shadow-md shadow-sky-600/20 shrink-0">
                         {selectedEmployee.name.charAt(0).toUpperCase()}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h2 className="text-base sm:text-lg font-black text-slate-900 truncate" title={selectedEmployee.name}>
+                          <h2 className="text-lg font-black text-slate-900" title={selectedEmployee.name}>
                             {selectedEmployee.name}
                           </h2>
                           <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-extrabold uppercase border border-slate-200 shrink-0">
                             {selectedEmployee.department || 'General'}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-500 font-medium truncate" title={`${selectedEmployee.email} • Shift: ${selectedEmployee.shift || '09:00 - 18:00'}`}>
+                        <p className="text-xs text-slate-500 font-medium break-all sm:break-normal mt-0.5" title={`${selectedEmployee.email} • Shift: ${selectedEmployee.shift || '09:00 - 18:00'}`}>
                           {selectedEmployee.email} • Shift: {selectedEmployee.shift || '09:00 - 18:00'}
                         </p>
                       </div>
@@ -383,10 +383,8 @@ export const Employees: React.FC = () => {
                       </span>
                     </div>
                   </div>
-                </div>
 
-                {/* Attendance Stats Row */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                  {/* Attendance Stats Row */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-xs">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Active Software</span>
