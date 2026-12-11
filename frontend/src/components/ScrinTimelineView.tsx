@@ -270,42 +270,42 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
       </div>
 
       {/* 2. VIEW MODE TOGGLE & ACTION CONTROLS */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs">
-        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-2xl p-2.5 shadow-xs">
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl shrink-0">
           <button
             onClick={() => setViewMode('intervals')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap shrink-0 ${
               viewMode === 'intervals'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            📋 Task Intervals & Screenshots ({filteredIntervals.length})
+            📋 Task Intervals ({filteredIntervals.length})
           </button>
           <button
             onClick={() => setViewMode('stream')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap shrink-0 ${
               viewMode === 'stream'
                 ? 'bg-white text-sky-700 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-            ⚡ Live 20s Telemetry Stream ({activityBlocks.length})
+            ⚡ 20s Stream ({activityBlocks.length})
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => setIsAddOfflineOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-md shadow-emerald-600/20 transition-all whitespace-nowrap shrink-0"
+            className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-xl shadow-sm shadow-emerald-600/20 transition-all whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" /> Add offline time
           </button>
 
           <button
             onClick={() => setIsHistoryOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold rounded-xl shadow-xs transition-all whitespace-nowrap shrink-0"
+            className="flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-[11px] font-bold rounded-xl shadow-xs transition-all whitespace-nowrap shrink-0"
           >
             <History className="w-3.5 h-3.5 text-slate-400 shrink-0" /> History of changes
           </button>
@@ -562,7 +562,7 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {['ALL', 'WORK', 'COMMUNICATION', 'BROWSING', 'IDLE'].map((cat) => {
               const catTotalSec = intervals
                 .filter((inv) => (cat === 'ALL' || inv.category === cat) && (selectedHour === null || new Date(inv.startTime).getHours() === selectedHour))
@@ -571,7 +571,7 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
                 <button
                   key={cat}
                   onClick={() => setFilterCategory(cat)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                     filterCategory === cat
                       ? 'bg-slate-900 text-white shadow-xs'
                       : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
