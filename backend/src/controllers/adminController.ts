@@ -205,6 +205,14 @@ export async function getDashboardStats(req: Request, res: Response) {
 }
 
 // Employee Management CRUD
+function getStatusSortRank(status?: string | null): number {
+  const upper = String(status || '').toUpperCase();
+  if (upper === 'ONLINE' || upper === 'WORKING') return 0;
+  if (upper === 'PAUSED') return 1;
+  if (upper === 'IDLE') return 2;
+  return 3; // OFFLINE
+}
+
 export async function getEmployees(req: Request, res: Response) {
   try {
     const now = new Date();
@@ -287,6 +295,12 @@ export async function getEmployees(req: Request, res: Response) {
         totalHoursToday: parseFloat((totalWorkSec / 3600).toFixed(2)),
         createdAt: emp.createdAt
       };
+    });
+
+    formatted.sort((a, b) => {
+      const rankDiff = getStatusSortRank(a.status) - getStatusSortRank(b.status);
+      if (rankDiff !== 0) return rankDiff;
+      return a.name.localeCompare(b.name);
     });
 
     return res.status(200).json({ success: true, employees: formatted });
@@ -645,18 +659,52 @@ export async function getRealtimeGrid(req: Request, res: Response) {
       orderBy: [{ status: 'asc' }, { name: 'asc' }]
     });
 
+    // Fetch latest recent activity log per active employee in one batched query so Clicks/m & Keys/m stay live across 10s polls
+    const activeUserIds = employees
+      .filter((e) => e.status === 'ONLINE' || e.status === 'IDLE')
+      .map((e) => e.id);
+
+    const latestMetricsByUser = new Map<string, { clicksPerMinute: number; keysPerMinute: number }>();
+    if (activeUserIds.length > 0) {
+      const recentWindow = new Date(now.getTime() - 2 * 60 * 1000);
+      const recentLogs = await prisma.activityLog.findMany({
+        where: {
+          userId: { in: activeUserIds },
+          recordedAt: { gte: recentWindow }
+        },
+        orderBy: { recordedAt: 'desc' },
+        select: {
+          userId: true,
+          mouseClicks: true,
+          keystrokes: true,
+          durationSeconds: true
+        }
+      });
+
+      for (const log of recentLogs) {
+        if (latestMetricsByUser.has(log.userId)) continue;
+        const dur = Math.max(1, log.durationSeconds || 30);
+        latestMetricsByUser.set(log.userId, {
+          clicksPerMinute: Math.round(((log.mouseClicks || 0) / dur) * 60),
+          keysPerMinute: Math.round(((log.keystrokes || 0) / dur) * 60)
+        });
+      }
+    }
+
     const grid = employees.map(emp => {
       const empShiftDate = getShiftDateString(now, emp.shift);
       const att = emp.attendances.find(a => a.date === empShiftDate);
       const latestScreen = emp.screenshots[0];
       const sanitized = att ? sanitizeAttendanceTimes(att, now, emp.shift) : { totalActiveSeconds: 0, combinedBreakSeconds: 0 };
       const isClockedOut = !!att?.clockOutAt && emp.status === 'OFFLINE';
+      const effectiveStatus = isClockedOut ? 'OFFLINE' : emp.status;
+      const liveRates = effectiveStatus === 'ONLINE' ? latestMetricsByUser.get(emp.id) : undefined;
       return {
         id: emp.id,
         name: emp.name,
         email: emp.email,
         department: emp.department,
-        status: isClockedOut ? 'OFFLINE' : emp.status,
+        status: effectiveStatus,
         pauseReason: isClockedOut ? null : emp.pauseReason,
         pauseComment: isClockedOut ? null : emp.pauseComment,
         currentTask: isClockedOut ? null : (emp.currentTask || emp.currentApp || 'Active Work'),
@@ -667,8 +715,16 @@ export async function getRealtimeGrid(req: Request, res: Response) {
         clockInAt: att?.clockInAt || null,
         activeHoursToday: parseFloat((sanitized.totalActiveSeconds / 3600).toFixed(2)),
         idleHoursToday: parseFloat((sanitized.combinedBreakSeconds / 3600).toFixed(2)),
+        clicksPerMinute: liveRates?.clicksPerMinute ?? 0,
+        keysPerMinute: liveRates?.keysPerMinute ?? 0,
         latestScreenshot: isClockedOut ? null : (latestScreen || null)
       };
+    });
+
+    grid.sort((a, b) => {
+      const rankDiff = getStatusSortRank(a.status) - getStatusSortRank(b.status);
+      if (rankDiff !== 0) return rankDiff;
+      return a.name.localeCompare(b.name);
     });
 
     return res.status(200).json({ success: true, grid });

@@ -132,51 +132,10 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
   });
 
   const currentDateObj = new Date(date);
-  const currentDayNum = currentDateObj.getDate();
-  const year = currentDateObj.getFullYear();
-  const month = currentDateObj.getMonth();
-  const monthName = currentDateObj.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const daysArray = Array.from({ length: daysInMonth }, (_, i) => i + 1);
-
   const activeHoursFormatted = formatHoursToTime((attendance?.totalActiveSeconds || 0) / 3600);
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* 0. SCRIN.IO HORIZONTAL CALENDAR STRIP */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">{monthName}</h4>
-          <span className="text-[11px] font-bold text-slate-400">All times are UTC+5.5</span>
-        </div>
-
-        <div className="flex items-center gap-1 overflow-x-auto pb-1 scrollbar-none">
-          {daysArray.map((dayNum) => {
-            const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-            const d = new Date(year, month, dayNum);
-            const dayName = d.toLocaleDateString(undefined, { weekday: 'short' });
-            const isSelected = dayNum === currentDayNum;
-
-            return (
-              <button
-                key={dayNum}
-                onClick={() => {
-                  if (onRefresh) onRefresh();
-                }}
-                className={`flex flex-col items-center min-w-[38px] p-1.5 rounded-xl border text-xs transition-all cursor-pointer ${
-                  isSelected
-                    ? 'bg-emerald-600 text-white border-emerald-600 font-extrabold shadow-sm'
-                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 font-medium'
-                }`}
-              >
-                <span className="text-[9px] uppercase opacity-80">{dayName}</span>
-                <span className="text-sm font-black">{dayNum}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {/* SCRIN.IO BIG DAY STATS HEADER */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row items-center justify-between gap-6">
         <div>
@@ -311,11 +270,11 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
       </div>
 
       {/* 2. VIEW MODE TOGGLE & ACTION CONTROLS */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
           <button
             onClick={() => setViewMode('intervals')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
               viewMode === 'intervals'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -325,30 +284,30 @@ export const ActivityTimelineView: React.FC<ActivityTimelineViewProps> = ({
           </button>
           <button
             onClick={() => setViewMode('stream')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
               viewMode === 'stream'
                 ? 'bg-white text-sky-700 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             ⚡ Live 20s Telemetry Stream ({activityBlocks.length})
           </button>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             onClick={() => setIsAddOfflineOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-md shadow-emerald-600/20 transition-all"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-md shadow-emerald-600/20 transition-all whitespace-nowrap shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" /> Add offline time
+            <Plus className="w-3.5 h-3.5 shrink-0" /> Add offline time
           </button>
 
           <button
             onClick={() => setIsHistoryOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold rounded-xl shadow-xs transition-all"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold rounded-xl shadow-xs transition-all whitespace-nowrap shrink-0"
           >
-            <History className="w-3.5 h-3.5 text-slate-400" /> History of changes
+            <History className="w-3.5 h-3.5 text-slate-400 shrink-0" /> History of changes
           </button>
         </div>
       </div>

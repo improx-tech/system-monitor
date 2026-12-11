@@ -4,6 +4,7 @@ import { RealtimeEmployee } from '../types';
 import { useSocket } from '../context/SocketContext';
 import { LiveEmployeeCard } from '../components/LiveEmployeeCard';
 import { ScreenshotModal } from '../components/ScreenshotModal';
+import { sortEmployeesByStatus } from '../utils/format';
 import { Radio, Search, Filter, RefreshCw } from 'lucide-react';
 
 export const LiveGrid: React.FC = () => {
@@ -42,7 +43,17 @@ export const LiveGrid: React.FC = () => {
 
     const handlePresence = (data: any) => {
       setEmployees((prev) =>
-        prev.map((emp) => (emp.id === data.userId ? { ...emp, status: data.status, ...data } : emp))
+        prev.map((emp) =>
+          emp.id === data.userId
+            ? {
+                ...emp,
+                ...data,
+                status: data.status,
+                clicksPerMinute: data.clicksPerMinute ?? (data.status === 'OFFLINE' ? 0 : emp.clicksPerMinute),
+                keysPerMinute: data.keysPerMinute ?? (data.status === 'OFFLINE' ? 0 : emp.keysPerMinute)
+              }
+            : emp
+        )
       );
     };
 
@@ -53,12 +64,13 @@ export const LiveGrid: React.FC = () => {
             ? {
                 ...emp,
                 status: data.status,
-                currentApp: data.currentApp,
-                currentTitle: data.currentTitle,
-                currentDomain: data.currentDomain,
-                clicksPerMinute: data.clicksPerMinute,
-                keysPerMinute: data.keysPerMinute,
-                lastActiveAt: data.lastActiveAt
+                currentTask: data.currentTask ?? emp.currentTask,
+                currentApp: data.currentApp ?? emp.currentApp,
+                currentTitle: data.currentTitle ?? emp.currentTitle,
+                currentDomain: data.currentDomain ?? emp.currentDomain,
+                clicksPerMinute: data.clicksPerMinute ?? emp.clicksPerMinute,
+                keysPerMinute: data.keysPerMinute ?? emp.keysPerMinute,
+                lastActiveAt: data.lastActiveAt ?? emp.lastActiveAt
               }
             : emp
         )
@@ -95,19 +107,21 @@ export const LiveGrid: React.FC = () => {
     };
   }, [socket]);
 
-  const filteredEmployees = employees.filter((emp) => {
-    const matchesSearch =
-      emp.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      emp.department.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      emp.currentApp.toLowerCase().includes(searchTerm.toLowerCase());
+  const filteredEmployees = sortEmployeesByStatus(
+    employees.filter((emp) => {
+      const matchesSearch =
+        emp.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (emp.department || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (emp.currentApp || '').toLowerCase().includes(searchTerm.toLowerCase());
 
-    const matchesStatus =
-      filterStatus === 'ALL' ||
-      emp.status === filterStatus ||
-      (filterStatus === 'IDLE' && emp.status === 'PAUSED');
+      const matchesStatus =
+        filterStatus === 'ALL' ||
+        emp.status === filterStatus ||
+        (filterStatus === 'IDLE' && emp.status === 'PAUSED');
 
-    return matchesSearch && matchesStatus;
-  });
+      return matchesSearch && matchesStatus;
+    })
+  );
 
   return (
     <div className="space-y-6">

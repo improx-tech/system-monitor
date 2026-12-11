@@ -44,21 +44,16 @@ export const LiveEmployeeCard: React.FC<LiveEmployeeCardProps> = ({ employee, on
     <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between hover:border-sky-300 transition-all shadow-xs hover:shadow-md group">
       {/* Top Header */}
       <div>
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center font-extrabold text-sm text-emerald-700 shadow-xs shrink-0">
-              {employee.name.charAt(0).toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <h4 className="text-sm font-bold text-slate-900 leading-tight group-hover:text-emerald-600 transition-colors truncate" title={employee.name}>
-                {employee.name}
-              </h4>
-              <p className="text-[11px] text-slate-500 font-medium truncate" title={employee.department}>{employee.department}</p>
-            </div>
+        <div className="flex items-start justify-between gap-2 mb-3">
+          <div className="min-w-0 flex-1">
+            <h4 className="text-sm font-bold text-slate-900 leading-snug group-hover:text-emerald-600 transition-colors break-words" title={employee.name}>
+              {employee.name}
+            </h4>
+            <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5" title={employee.department}>{employee.department}</p>
           </div>
 
           <div
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold shrink-0 max-w-[50%] ${statusColor}`}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold shrink-0 max-w-[48%] ${statusColor}`}
             title={
               employee.status === 'PAUSED'
                 ? `PAUSED: ${employee.pauseReason || 'Break'} ${employee.pauseComment ? `("${employee.pauseComment}")` : ''}`

@@ -25,3 +25,19 @@ export function getTodayLocalDateString(d: Date = new Date()): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+export function getStatusSortPriority(status?: string | null): number {
+  const upper = String(status || '').toUpperCase();
+  if (upper === 'ONLINE' || upper === 'WORKING') return 0;
+  if (upper === 'PAUSED') return 1;
+  if (upper === 'IDLE') return 2;
+  return 3; // OFFLINE
+}
+
+export function sortEmployeesByStatus<T extends { status?: string | null; name: string }>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const rankDiff = getStatusSortPriority(a.status) - getStatusSortPriority(b.status);
+    if (rankDiff !== 0) return rankDiff;
+    return a.name.localeCompare(b.name);
+  });
+}
