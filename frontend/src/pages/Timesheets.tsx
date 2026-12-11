@@ -89,10 +89,10 @@ export const Timesheets: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <CalendarCheck className="w-5 h-5 text-sky-600" />
+            <CalendarCheck className="w-5 h-5 text-sky-600 shrink-0" />
             <h1 className="text-2xl font-black text-slate-900 tracking-tight">Timesheets & Attendance</h1>
           </div>
           <p className="text-xs text-slate-500 mt-1 font-medium">
@@ -100,25 +100,26 @@ export const Timesheets: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-2.5 shrink-0">
           <input
             type="date"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
-            className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-800 font-medium focus:outline-none focus:border-sky-500 shadow-xs"
+            className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-semibold focus:outline-none focus:border-sky-500 shadow-xs whitespace-nowrap"
           />
 
           <button
             onClick={handleExportCSV}
             disabled={timesheets.length === 0}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-600/20 disabled:opacity-50 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-600/20 disabled:opacity-50 transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Download className="w-4 h-4" /> Export CSV / Payroll
+            <Download className="w-4 h-4 shrink-0" /> Export CSV / Payroll
           </button>
 
           <button
             onClick={fetchTimesheets}
-            className="p-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 hover:text-slate-900 rounded-xl transition-colors shadow-xs cursor-pointer"
+            title="Refresh timesheets"
+            className="p-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 hover:text-slate-900 rounded-xl transition-colors shadow-xs cursor-pointer shrink-0"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
@@ -136,19 +137,19 @@ export const Timesheets: React.FC = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-600">
-              <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 uppercase tracking-wider">
+              <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
                 <tr>
-                  <th className="px-5 py-3.5">Employee</th>
-                  <th className="px-5 py-3.5">Department</th>
-                  <th className="px-5 py-3.5">Shift</th>
-                  <th className="px-5 py-3.5">Clock In</th>
-                  <th className="px-5 py-3.5">Clock Out</th>
-                  <th className="px-5 py-3.5">Active Work</th>
-                  <th className="px-5 py-3.5">Idle Breaks</th>
-                  <th className="px-5 py-3.5">Pause / Activity</th>
-                  <th className="px-5 py-3.5">Total Time</th>
-                  <th className="px-5 py-3.5">Productivity</th>
-                  <th className="px-5 py-3.5 text-right">Screenshots & Actions</th>
+                  <th className="px-3.5 py-3 whitespace-nowrap">Employee</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Department</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Shift</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Clock In</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Clock Out</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Active Work</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Idle Breaks</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Pause / Activity</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Total Time</th>
+                  <th className="px-3 py-3 whitespace-nowrap text-center">Productivity</th>
+                  <th className="px-3.5 py-3 whitespace-nowrap text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -157,68 +158,71 @@ export const Timesheets: React.FC = () => {
                   return (
                     <React.Fragment key={t.id}>
                       <tr className={`hover:bg-slate-50 transition-colors ${isExpanded ? 'bg-sky-50/40' : ''}`}>
-                        <td className="px-5 py-3.5 font-bold text-slate-900">{t.employeeName}</td>
-                        <td className="px-5 py-3.5 text-slate-600 font-medium">{t.department}</td>
-                        <td className="px-5 py-3.5 text-slate-500 font-medium">{t.shift}</td>
-                        <td className="px-5 py-3.5 font-mono font-bold text-emerald-700">
+                        <td className="px-3.5 py-3 font-bold text-slate-900 whitespace-nowrap">{t.employeeName}</td>
+                        <td className="px-3 py-3 text-slate-600 font-medium whitespace-nowrap">{t.department}</td>
+                        <td className="px-3 py-3 text-slate-500 font-medium text-[11px] whitespace-nowrap">{t.shift}</td>
+                        <td className="px-3 py-3 font-mono font-bold text-emerald-700 whitespace-nowrap">
                           {t.clockInAt ? new Date(t.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
                         </td>
-                        <td className="px-5 py-3.5 font-mono font-bold">
+                        <td className="px-3 py-3 font-mono font-bold whitespace-nowrap">
                           {t.clockOutAt ? (
-                            <span className="text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                            <span className="inline-block text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                               {new Date(t.clockOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                             </span>
                           ) : (
-                            <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 animate-pulse">
+                            <span className="inline-block text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 animate-pulse">
                               Active
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-3.5 font-black text-slate-900">{formatHoursToTime(t.activeHours)}</td>
-                        <td className="px-5 py-3.5 text-amber-700 font-bold">{formatHoursToTime(t.idleHours)}</td>
-                        <td className="px-5 py-3.5">
+                        <td className="px-3 py-3 font-black text-slate-900 whitespace-nowrap">{formatHoursToTime(t.activeHours)}</td>
+                        <td className="px-3 py-3 text-amber-700 font-bold whitespace-nowrap">{formatHoursToTime(t.idleHours)}</td>
+                        <td className="px-3 py-3 whitespace-nowrap">
                           {(t as any).pauseReason ? (
                             <span
-                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-xs max-w-[200px] truncate"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-xs max-w-[180px] truncate whitespace-nowrap"
                               title={`${(t as any).pauseReason || ''} ${(t as any).pauseComment ? `("${(t as any).pauseComment}")` : ''}`}
                             >
                               {(t as any).pauseReason} {(t as any).pauseComment ? `("${(t as any).pauseComment}")` : ''}
                             </span>
                           ) : !t.clockOutAt ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                              🟢 Working
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                              Working
                             </span>
                           ) : (
                             <span className="text-slate-400 font-medium">—</span>
                           )}
                         </td>
-                        <td className="px-5 py-3.5 font-black text-sky-700">{formatHoursToTime(t.totalHours)}</td>
-                        <td className="px-5 py-3.5">
-                          <span className="px-2.5 py-0.5 rounded-full font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                        <td className="px-3 py-3 font-black text-sky-700 whitespace-nowrap">{formatHoursToTime(t.totalHours)}</td>
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <span className="inline-block px-2.5 py-0.5 rounded-full font-bold bg-sky-50 text-sky-700 border border-sky-200">
                             {t.productivityScore}%
                           </span>
                         </td>
-                        <td className="px-5 py-3.5 text-right flex items-center justify-end gap-2">
-                          <button
-                            onClick={() => toggleRowScreenshots((t as any).userId)}
-                            className={`flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
-                              isExpanded
-                                ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
-                                : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
-                            }`}
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>Screenshots</span>
-                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                          </button>
+                        <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => toggleRowScreenshots((t as any).userId)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer whitespace-nowrap ${
+                                isExpanded
+                                  ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                              }`}
+                            >
+                              <Camera className="w-3.5 h-3.5 shrink-0" />
+                              <span>Screenshots</span>
+                              {isExpanded ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
+                            </button>
 
-                          <button
-                            onClick={() => handleDeleteTimesheet(t.id, t.employeeName)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                            title="Delete Timesheet Entry"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                            <button
+                              onClick={() => handleDeleteTimesheet(t.id, t.employeeName)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors shrink-0"
+                              title="Delete Timesheet Entry"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
 
