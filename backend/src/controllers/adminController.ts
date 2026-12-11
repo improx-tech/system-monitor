@@ -659,14 +659,14 @@ export async function getRealtimeGrid(req: Request, res: Response) {
       orderBy: [{ status: 'asc' }, { name: 'asc' }]
     });
 
-    // Fetch latest recent activity log per active employee in one batched query so Clicks/m & Keys/m stay live across 10s polls
+    // Aggregate recent 90s activity logs per active employee so Clicks/m & Keys/m stay accurate across 10s polls
     const activeUserIds = employees
       .filter((e) => e.status === 'ONLINE' || e.status === 'IDLE')
       .map((e) => e.id);
 
-    const latestMetricsByUser = new Map<string, { clicksPerMinute: number; keysPerMinute: number }>();
+    const aggByUser = new Map<string, { clicks: number; keys: number; dur: number }>();
     if (activeUserIds.length > 0) {
-      const recentWindow = new Date(now.getTime() - 2 * 60 * 1000);
+      const recentWindow = new Date(now.getTime() - 90 * 1000);
       const recentLogs = await prisma.activityLog.findMany({
         where: {
           userId: { in: activeUserIds },
@@ -682,13 +682,21 @@ export async function getRealtimeGrid(req: Request, res: Response) {
       });
 
       for (const log of recentLogs) {
-        if (latestMetricsByUser.has(log.userId)) continue;
-        const dur = Math.max(1, log.durationSeconds || 30);
-        latestMetricsByUser.set(log.userId, {
-          clicksPerMinute: Math.round(((log.mouseClicks || 0) / dur) * 60),
-          keysPerMinute: Math.round(((log.keystrokes || 0) / dur) * 60)
-        });
+        const prev = aggByUser.get(log.userId) || { clicks: 0, keys: 0, dur: 0 };
+        prev.clicks += log.mouseClicks || 0;
+        prev.keys += log.keystrokes || 0;
+        prev.dur += log.durationSeconds || 30;
+        aggByUser.set(log.userId, prev);
       }
+    }
+
+    const latestMetricsByUser = new Map<string, { clicksPerMinute: number; keysPerMinute: number }>();
+    for (const [uid, agg] of aggByUser.entries()) {
+      const denom = Math.max(1, agg.dur);
+      latestMetricsByUser.set(uid, {
+        clicksPerMinute: Math.round((agg.clicks / denom) * 60),
+        keysPerMinute: Math.round((agg.keys / denom) * 60)
+      });
     }
 
     const grid = employees.map(emp => {
