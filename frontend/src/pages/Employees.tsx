@@ -5,7 +5,7 @@ import { AddEmployeeModal } from '../components/AddEmployeeModal';
 import { EditEmployeeModal } from '../components/EditEmployeeModal';
 import { ActivityTimelineView } from '../components/ScrinTimelineView';
 import { getStoredEmployeeId, setStoredEmployeeId, notifyEmployeesUpdated } from '../utils/selection';
-import { formatHoursToTime, getTodayLocalDateString } from '../utils/format';
+import { formatHoursToTime, getTodayLocalDateString, sortEmployeesByStatus } from '../utils/format';
 import {
   Users,
   UserPlus,
@@ -178,11 +178,13 @@ export const Employees: React.FC = () => {
     }
   };
 
-  const filtered = employees.filter(
-    (e) =>
-      e.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      e.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      e.department.toLowerCase().includes(searchTerm.toLowerCase())
+  const filtered = sortEmployeesByStatus(
+    employees.filter(
+      (e) =>
+        e.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        e.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        e.department.toLowerCase().includes(searchTerm.toLowerCase())
+    )
   );
 
   const selectedEmployee = employees.find((e) => e.id === selectedUserId);
@@ -227,8 +229,8 @@ export const Employees: React.FC = () => {
       ) : (
         /* TWO COLUMN DIRECTORY LAYOUT */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* LEFT COLUMN: EMPLOYEE DIRECTORY LIST (3 Cols) */}
-          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-4">
+          {/* LEFT COLUMN: STICKY EMPLOYEE DIRECTORY LIST */}
+          <div className="lg:col-span-4 lg:sticky lg:top-0 bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">Employees ({filtered.length})</h3>
               <input
@@ -250,7 +252,7 @@ export const Employees: React.FC = () => {
               />
             </div>
 
-            <div className="space-y-2 max-h-[75vh] overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[calc(100vh-14.5rem)] overflow-y-auto pr-1">
               {filtered.map((emp) => {
                 const isSelected = emp.id === selectedUserId;
                 const isOnline = emp.status === 'ONLINE' || (emp.status as string) === 'WORKING';
@@ -321,29 +323,39 @@ export const Employees: React.FC = () => {
           <div className="lg:col-span-8 space-y-6">
             {selectedEmployee ? (
               <>
-                {/* Employee Info Strip & Weekly Productivity */}
+                {/* Employee Info Card (non-sticky, clean layout) */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="w-12 h-12 rounded-2xl bg-sky-600 text-white font-black flex items-center justify-center text-lg shadow-md shadow-sky-600/20 shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div className="flex items-center gap-3 min-w-[240px] flex-1">
+                      <div className="w-11 h-11 rounded-2xl bg-sky-600 text-white font-black flex items-center justify-center text-base shadow-md shadow-sky-600/20 shrink-0">
                         {selectedEmployee.name.charAt(0).toUpperCase()}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h2 className="text-lg font-black text-slate-900 truncate" title={selectedEmployee.name}>
+                          <h2 className="text-lg font-black text-slate-900" title={selectedEmployee.name}>
                             {selectedEmployee.name}
                           </h2>
                           <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-extrabold uppercase border border-slate-200 shrink-0">
                             {selectedEmployee.department || 'General'}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-500 font-medium truncate" title={`${selectedEmployee.email} • Shift: ${selectedEmployee.shift || '09:00 - 18:00'}`}>
+                        <p className="text-xs text-slate-500 font-medium break-all sm:break-normal mt-0.5" title={`${selectedEmployee.email} • Shift: ${selectedEmployee.shift || '09:00 - 18:00'}`}>
                           {selectedEmployee.email} • Shift: {selectedEmployee.shift || '09:00 - 18:00'}
                         </p>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <label className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 whitespace-nowrap shadow-xs">
+                        <Calendar className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                        <input
+                          type="date"
+                          value={selectedDate}
+                          onChange={(e) => setSelectedDate(e.target.value)}
+                          className="bg-transparent border-none text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
+                          title="Selected Date"
+                        />
+                      </label>
                       <button
                         onClick={() => handleResetEmployeeTime(selectedEmployee.id, selectedEmployee.name)}
                         className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs whitespace-nowrap"
